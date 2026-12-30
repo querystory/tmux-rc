@@ -52,6 +52,7 @@ test("a search is by number, or by words in what the line says", () => {
   const found = (query) => find(prs, query, (p) => p.number === 820 ? "hosted pages" : "").map((p) => p.number);
   assert.deepEqual(found("82"), [82, 820]);
   assert.deepEqual(found("#820"), [820]);
+  assert.deepEqual(found("PR #82"), found("#82"));
   assert.deepEqual(found(prs[0].url), [682]);
   assert.deepEqual(found(" PUBLISH hosted "), [820]);
   assert.deepEqual(found("nothing"), []);

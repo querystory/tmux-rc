@@ -213,7 +213,7 @@ let focusPushComposer = false, linked = null; // linked: a link's draft, offered
 let sort = "updated";
 try { if (localStorage.getItem("tmuxrc-sort") === "session") sort = "session"; } catch {}
 // Whether panes that need you show outside the filters (renderList): per browser, on by default.
-let pinNeeds = true, outside = new Set(), found = []; // the panes the list shows a search, but for those pinned outside it
+let pinNeeds = true, outside = new Set();
 // The agent filter (the URL's agent=) and the dashboard's tmux session: one scope that the
 // list, its filter menu and the dashboard's chips and charts (atlas.js) all read and set.
 const scope = $("session-atlas")._scope = { tools: [], session: "", pick: (tools) => { scope.tools = tools; stayPut(); }, pickSession: (session) => { scope.session = session; stayPut(); } };
@@ -514,7 +514,7 @@ function makeRow(pane) {
   button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-twin"></span><span class="row-acct"></span></span></span></span>`;
   return button;
 }
-function updateRow(button, pane) {
+function updateRow(button, pane, ungrouped = false) { // ungrouped: under no session heading
   paneLink(button, pane.pane_id);
   if (pane.pane_id === active) button.setAttribute("aria-current", "true");
   else button.removeAttribute("aria-current");
@@ -536,7 +536,7 @@ function updateRow(button, pane) {
   // after the summary, or by a Needs-you row's time, so its question keeps the full width.
   const where = button.querySelector(".row-where"), home = asks(pane) ? ageEl.parentElement : button.querySelector(".row-line");
   if (where.parentElement !== home) home.insertBefore(where, home === ageEl.parentElement ? ageEl : null);
-  text(where.firstChild, sort === "updated" || shared || pane.pinned ? sessionOf(pane) : "");
+  text(where.firstChild, sort === "updated" || shared || pane.pinned || ungrouped ? sessionOf(pane) : "");
   text(where.children[1], twinWindow(pane, panes));
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
@@ -565,7 +565,6 @@ function renderList() {
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p) && matchesSearch(p, query))).map((p) => p.pane_id) : []);
   const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter) && matchesSearch(p, query));
-  found = subset.filter((p) => !outside.has(p.pane_id));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -698,22 +697,25 @@ const renderLanding = steady(() => {
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
 });
 
-// A search on the dashboard finds across the app: the panes the list shows, the open pull requests
-// and the latest scratch pages, each drawn as its own view draws it, under its kind. The last two
-// are read as a search starts and again every half minute it lasts.
-const finds = { prs: [], scratch: [], at: 0 };
+// A search on the dashboard finds across the app: the panes in the dashboard's own scope (its
+// account, agent and session picks; no state filter, which it has no control for), the open pull
+// requests and the latest scratch pages, each drawn as its own view draws it, under its kind. The
+// last two are read as a search starts and every half minute it lasts, every 2s while the daemon
+// is still reading the pull requests, as the PR view does.
+const finds = { prs: [], scratch: [], at: 0, complete: false };
 function renderFinds(query) {
-  if (Date.now() - finds.at > 30000) {
+  if (Date.now() - finds.at > (finds.complete ? 30000 : 2000)) {
     finds.at = Date.now();
-    Promise.allSettled([request("/api/prs").then((d) => { finds.prs = d.prs; prEntries.states(d.states); }),
+    Promise.allSettled([request("/api/prs").then((d) => { finds.prs = d.prs; finds.complete = d.complete; prEntries.states(d.states); }),
       request("/api/recent?n=50").then((r) => { finds.scratch = r.scratch; })]).then(() => paintLive(renderLanding));
   }
   const kind = (heading, items) => items.length ? [{ heading, key: heading }, ...items] : [];
   const session = (p) => { const live = panes.find((x) => x.pane_id === p.pane); return live ? paneName(live) : ""; };
+  const found = panes.filter((p) => accounts.matches(p) && ofAgent(p) && (!scope.session || p.session === scope.session) && matchesSearch(p, query));
   const rows = [...kind("Sessions", found), ...kind("Pull requests", find(finds.prs, query, session)), ...kind("Scratch", finds.scratch.filter((s) => hasWords(s.title, query)))];
-  reconcile($("dash-find"), rows.length ? rows : [{ heading: `Nothing matches "${query}".`, key: "none" }], (r) => r.key || r.pane_id || r.url || r.href,
+  reconcile($("dash-find"), rows.length ? rows : [{ heading: finds.complete ? `Nothing matches "${query}".` : "Still reading the pull requests…", key: "none" }], (r) => r.key || r.pane_id || r.url || r.href,
     (r) => r.heading ? Object.assign(document.createElement("h2"), { className: "session-label" }) : r.pane_id ? makeRow(r) : Object.assign(document.createElement(r.url ? "article" : "div"), { className: r.url ? "" : "drawer-recent" }),
-    (node, r) => r.heading ? text(node, r.heading) : r.pane_id ? updateRow(node, r) : r.url ? prEntries.paint(node, r, "find") : html(node, scratchRow(r, licon("images"))));
+    (node, r) => r.heading ? text(node, r.heading) : r.pane_id ? updateRow(node, r, true) : r.url ? prEntries.paint(node, r, "find") : html(node, scratchRow(r, licon("images"))));
 }
 
 // Drag the seam between the sidebar and the main column. Width is a CSS variable the
