@@ -769,7 +769,7 @@ def test_chat_shows_a_working_row_until_each_turn_is_answered():
   assert.deepEqual(roles(), ['user', 'propose', 'typed', 'typing']);
   const typed = document.getElementById('voice-log').children
     .find((row) => row.dataset.role === 'typed').lastChild.innerHTML;
-  assert.equal(typed.replace(/ data-at="\d+"/, ''), '<div class="voice-act">Typed into '
+  assert.equal(typed, '<div class="voice-act">Typed into '
     + '<button type="button" class="voice-pane" data-pane="%1" title="Open">'
     + '<img src="/claude.png" alt="claude"><strong>work</strong><span> · api</span></button>'
     + '<blockquote>ls <kbd>⏎ Enter</kbd></blockquote></div>');
