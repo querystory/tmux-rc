@@ -174,6 +174,8 @@ PROFILES = {"~/.claude": ("Work", "Example Org", "Team", 0),
             "~/.claude-personal": ("Personal", "Sam Rivera", "Max", 1),
             "~/.codex": ("Codex", "", "", 2), AGY[1]: ("Antigravity", "", "", 3)}
 
+ANIMATED = {"~/.claude-personal", "~/.codex"}  # until the demo's Turn off is tapped
+
 
 # The add-account flow's new account (its sign-in window is sign_in_pane()).
 SIGNED_IN_AFTER = 6  # seconds from opening the sign-in window to the stub "signing in"
@@ -198,6 +200,7 @@ def accounts(two: bool = False, signing_in: float | None = None) -> dict:
                  "label": PROFILES[d][0] if two else None, "who": PROFILES[d][1],
                  "plan": PROFILES[d][2], "color": PROFILES[d][3], "signed_in": True,
                  "default": d != PERSONAL[1], **({"credits_off": True} if tool == AGY[0] else {}),
+                 **({"animated": True} if d in ANIMATED else {}),
                  "panes": [p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in ss]}
                 for tool, d, ss, _ in [*plans(two), AGY]]
     # Personal's sessions set it in their tmux environment; the rest set nothing.

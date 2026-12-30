@@ -104,6 +104,10 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     return p?.signed_in ? p : null;
   };
 
+  // An account whose agent animates, in Settings: its own row, with the way to stop it. A
+  // running Claude session follows its settings file; Codex reads its own only at start.
+  const animated = (p) => p.animated ? `<div class="set-row"><span><b>${esc(p.name)} has animations on</b><small>They can make tmux-rc read its panes again, which costs tokens.${p.provider === "codex" ? " Restart running Codex sessions after turning them off." : ""}</small></span><button type="button" class="primary" data-still="${esc(p.dir)}">Turn off</button></div>` : "";
+
   // Only the newest answer counts: an older one landing late would undo a change. A caller
   // whose request was overtaken gets the newer one's outcome: true once the data is fresh.
   let asked = 0, newest;
@@ -468,13 +472,22 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     } catch (error) { if (mine === seq) fail(error); } finally { t.disabled = false; }
   });
   $("accounts-open").onclick = () => open("list");
+  $("settings-accounts").onclick = async (e) => {
+    const t = e.target.closest("[data-still]");
+    if (!t) return;
+    t.disabled = true;
+    try { await change({ dir: t.dataset.still, still: true }); await refresh(); }
+    catch (error) { // in the row: on a phone, this sheet covers the notice
+      Object.assign(t.parentElement.querySelector("small"), { textContent: error.detail || "That did not work. Try again.", className: "acct-msg err", role: "alert" });
+    } finally { t.disabled = false; }
+  };
 
   // An omp pane can be on several (plan_usage.py): it matches any of them.
   function matches(pane) { const on = active(); return !on.length || on.some((p) => p.panes.includes(pane.pane_id)); }
   return {
     refresh, usage, strip, groups, picker, pill, paintFilter, any, filter: filterGroup, on: () => active().map((p) => p.name), // the accounts filtered on, by name
     // Settings' list: each account, who it is and where, its sheet a click away.
-    rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>`).join(""),
+    rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>${animated(p)}`).join(""),
     // The URL's accounts in, and out for the next URL; follow says whether they changed.
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
     matches, dirs: () => active().map((p) => p.dir), profiled: (provider) => PROFILED.includes(provider),

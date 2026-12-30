@@ -11,6 +11,8 @@ from unittest import mock
 
 import pytest
 
+from openbus import accounts, animations
+from scripts import agent_hooks as hooks
 from tests.helpers import executable
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -99,7 +101,8 @@ def test_edit_elsewhere_passes(tmp_path):
 
 def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
     moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
-    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", *moved}}
+    unset = {"CLAUDE_CONFIG_DIR", "XDG_STATE_HOME", *moved}
+    env = {k: v for k, v in os.environ.items() if k not in unset}
     env.update({k: str(v) for k, v in moved.items() if v is not None})
     path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
@@ -173,6 +176,35 @@ def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
     out = agent_hooks("check", tmp_path)
     assert ("useG1Credits" in out.stdout) == warned
     assert "Traceback" not in out.stderr
+
+
+@pytest.mark.parametrize("still", [False, True])
+def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, still):
+    for var, value in {"HOME": tmp_path, "XDG_STATE_HOME": tmp_path / "state", "PATH": ""}.items():
+        monkeypatch.setenv(var, str(value))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    for agent, (name, _, *rest) in list(animations.SETTINGS.items()):  # never this machine's own
+        monkeypatch.setitem(animations.SETTINGS, agent, (name, tmp_path / "none", *rest))
+    config = tmp_path / ".claude-side"
+    config.mkdir()
+    (config / ".claude.json").write_text('{"oauthAccount": {"accountUuid": "u-side"}}')
+    (config / "settings.json").write_text(json.dumps({"prefersReducedMotion": still}))
+    # .codex: the OS keyring; .codex-out: signed out, so never named
+    codex, filed, out_ = tmp_path / ".codex", tmp_path / ".codex-file", tmp_path / ".codex-out"
+    for d in (codex, filed, out_):
+        d.mkdir()
+        (d / "config.toml").write_text("[tui]\nanimations = false\nwhimsy = false\n" * still)
+    (filed / "auth.json").write_text("{}")
+    asked = []
+    monkeypatch.setattr(accounts, "_codex_status",
+                        lambda config: asked.append(config) or config == codex)
+    hooks.check()
+    out = capsys.readouterr().out
+    for config in (".claude-side", ".codex", ".codex-file"):
+        assert (f"WARN     ~/{config} has animations on" in out) != still
+    assert "~/.codex-out" not in out
+    assert sorted(asked) == ([] if still else [codex, out_])  # auth.json already says signed in
+    assert not (tmp_path / "state").exists()  # it only looks
 
 
 @pytest.mark.parametrize("harness", ["opencode", "freehand"])

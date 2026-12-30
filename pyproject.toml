@@ -27,6 +27,7 @@ dependencies = [
     # The compatible-endpoint classifier (llm_compatible.py).
     "httpx>=0.28",
     "watchfiles>=1",
+    "tomlkit>=0.13",
 ]
 
 [project.scripts]
