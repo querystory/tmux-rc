@@ -886,14 +886,17 @@ def test_a_session_running_in_another_pane_is_never_saved_as_the_writer(tmp_path
     assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] == "own"
 
 
-def test_a_page_written_outside_tmux_is_never_credited_to_a_session_naming_it(tmp_path,
-                                                                             monkeypatch):
-    # A timer's script writes its pages with an empty $TMUX_PANE: every transcript naming
-    # them only talked of them, a saved one too.
+def test_a_page_made_by_no_agent_is_never_credited_to_a_session_naming_it(tmp_path,
+                                                                          monkeypatch):
+    # A timer's script says so with "author": every transcript naming its pages only talked
+    # of them, a saved one too. An empty pane alone (an agent's sandbox) says nothing.
     monkeypatch.setattr(agent_history, "writers", lambda *_, **__: pytest.fail("no search"))
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         s: {"session_id": s, "running": {"pid": 1}} for s in ids})
-    _folder(tmp_path, "digest", time.time(), {"pane": "", "agent_session": "coord"})
+    _folder(tmp_path, "digest", time.time(), {"pane": "", "author": "a script",
+                                              "agent_session": "coord"})
+    _folder(tmp_path, "game", time.time(), {"pane": "", "agent_session": "w"})
     states = [{"pane_id": "%1", "tool": "claude", "session": "s"}]
-    item = _resolved(tmp_path, states, pane_of=lambda _e: "%1")[0]["digest"]
-    assert (item["session_id"], item["pane"]) == (None, None)
+    items = _resolved(tmp_path, states, pane_of=lambda _e: "%1")[0]
+    assert (items["digest"]["session_id"], items["digest"]["pane"]) == (None, None)
+    assert (items["game"]["session_id"], items["game"]["pane"]) == ("w", "%1")
