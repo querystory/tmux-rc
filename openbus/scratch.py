@@ -700,8 +700,10 @@ def _search(todo: list[dict], pane_of) -> None:
             if not pane or pane in daemons or roots[0].get("harness") == "codex":
                 return roots[0]
             if ask := [r["session_id"] for r in roots if r["session_id"] not in panes]:
-                live = agent_history.get_many(ask) or {}  # once per search, misses too
-                panes.update({s: pane_of(live[s]) if s in live else None for s in ask})
+                if (live := agent_history.get_many(ask)) is None:  # can't tell: ask again later
+                    return None
+                panes.update({s: "?" if live.get(s, {}).get("running_unknown")  # maybe elsewhere
+                              else pane_of(live[s]) if s in live else None for s in ask})
             return next((r for r in roots if r.get("harness") != "codex"
                          and panes[r["session_id"]] == pane),
                         next((r for r in roots if not panes[r["session_id"]]), None))
