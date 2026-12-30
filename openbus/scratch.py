@@ -639,15 +639,15 @@ def _due(todo: list[dict]) -> list[dict]:
         or (now - _missed[key] > _RETRY and now - max(i["since"], i["named"]) < _FRESH))]
 
 
-def _writers(todo: list[dict], *, wait: bool) -> set[str]:
+def _writers(todo: list[dict], pane_of, *, wait: bool) -> set[str]:
     """Fill in each item's missing `session_id`, searching the transcripts for it: in the
-    background unless `wait`, for a later load to show. The search takes seconds on an idle
-    machine and a minute on a busy one, and a page held for it was blank that long. Returns
-    the names nothing is known of yet, their first search still to answer."""
+    background unless `wait`, for a later load to show (pane_of: _search). The search takes
+    seconds on an idle machine and a minute on a busy one, and a page held for it was blank
+    that long. Returns the names nothing is known of yet, their first search still to answer."""
     if not (due := _due(todo) + [i for i in todo if _unpaired(i)]):
         return set()
     if wait:
-        _search(due)
+        _search(due, pane_of)
         return set()
     first = {i["name"] for i in due if not i["session_id"] and _key(i) not in _missed}
     with _QUEUE:
@@ -655,11 +655,11 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
         for i in due:  # copies: the caller goes on reading its own
             _queued.setdefault(_key(i), dict(i))
     if idle:
-        threading.Thread(target=_work, daemon=True, name=SEARCHER).start()
+        threading.Thread(target=_work, args=(pane_of,), daemon=True, name=SEARCHER).start()
     return first
 
 
-def _work() -> None:
+def _work(pane_of) -> None:
     """Search for the folders queued, those that came meanwhile together in the next search.
     One of a name at a time: an archived folder and a new one can share theirs, and a search
     answers by name."""
@@ -667,7 +667,7 @@ def _work() -> None:
         with _QUEUE:
             todo = dict({i["name"]: (key, i) for key, i in _queued.items()}.values())
         try:
-            _search(list(todo.values()))
+            _search(list(todo.values()), pane_of)
         except Exception:  # the next load asks again
             logger.warning("scratch: author search failed", exc_info=True)
         with _QUEUE:
@@ -677,11 +677,14 @@ def _work() -> None:
                 return
 
 
-def _search(todo: list[dict]) -> None:
+def _search(todo: list[dict], pane_of) -> None:
     """Search the transcripts for each item's author, saving the one found with the pane it was
     found for (an update's reviser is kept only in memory): of the sessions at work from when
     the folder appeared (or meta.json named another pane) until meta.json last named its pane,
-    as one that takes a page on does, the latest-started."""
+    as one that takes a page on does: the one running in the pane its meta.json names while
+    that pane is open (`pane_of` an entry, resolve), else the latest started that runs in no
+    other pane, else none yet (a miss, retried): one running elsewhere only talked of it,
+    and the page's own may not be indexed yet."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
         for i in filter(_unpaired, todo):
             _save(i, i["found"][0])
@@ -691,8 +694,20 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
+        claims, daemons, panes = {i["name"]: i["pane"] for i in due}, daemon_panes(), {}
+        def pick(name: str, roots: list[dict]) -> dict | None:
+            pane = claims[name]  # a Codex pane, daemon's or not, names whoever started Codex
+            if not pane or pane in daemons or roots[0].get("harness") == "codex":
+                return roots[0]
+            if ask := [r["session_id"] for r in roots if r["session_id"] not in panes]:
+                live = agent_history.get_many(ask) or {}  # once per search, misses too
+                panes.update({s: pane_of(live[s]) if s in live else None for s in ask})
+            return next((r for r in roots if r.get("harness") != "codex"
+                         and panes[r["session_id"]] == pane),
+                        next((r for r in roots if not panes[r["session_id"]]), None))
         hits = agent_history.writers(
-            _MENTION, {i["name"]: tuple(sorted((i["since"], i["named"]))) for i in due})
+            _MENTION, {i["name"]: tuple(sorted((i["since"], i["named"]))) for i in due},
+            pick=pick)
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
@@ -944,7 +959,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # one it noted before the restart (a subagent resumed days later). The named pane stands
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
-    searching = _writers(listed, wait=wait)
+    searching = _writers(listed, pane_of, wait=wait)
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session

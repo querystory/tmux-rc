@@ -98,7 +98,7 @@ def test_a_live_pane_names_its_window_and_account(tmp_path, monkeypatch):
 def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     calls = []
 
-    def writers(pattern, due):
+    def writers(pattern, due, **_):
         calls.append(due)
         return {"gone": {"session_id": "s1"}}
 
@@ -135,7 +135,7 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
     asked, answer, searches = threading.Event(), threading.Event(), []
 
-    def writers(_pattern, due):
+    def writers(_pattern, due, **_):
         searches.append(set(due))
         asked.set()
         assert answer.wait(10)
@@ -164,7 +164,7 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
 
 def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
     now, searches = time.time(), []
-    monkeypatch.setattr(agent_history, "writers", lambda _p, due: searches.append(due) or {
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, **_: searches.append(due) or {
         n: {"session_id": "old" if at < now - 50 else "new"} for n, (at, _) in due.items()})
     archived, live = tmp_path / ".archive", tmp_path
     archived.mkdir()
@@ -172,7 +172,7 @@ def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
     _folder(live, "tides", now)
     queued = {scratch._key(i): i for root in (archived, live) for i in scratch.items(root)}
     monkeypatch.setattr(scratch, "_queued", queued)  # both came while a search ran
-    scratch._work()
+    scratch._work(lambda _entry: None)
     assert [len(due) for due in searches] == [1, 1]
     assert [json.loads((root / "tides" / "meta.json").read_text())["agent_session"]
             for root in (archived, live)] == ["old", "new"]
@@ -213,7 +213,7 @@ def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, mon
     # found, the named pane stands.
     found = {"moved": {"session_id": "t2"}, "gone": {"session_id": "t3"}}
     monkeypatch.setattr(agent_history, "writers",
-                        lambda _p, due: {n: found[n] for n in due if n in found})
+                        lambda _p, due, **_: {n: found[n] for n in due if n in found})
     running = {"t2": {"session_id": "t2", "harness": "codex", "running": {"thread": "t2"}},
                "t3": {"session_id": "t3", "harness": "codex", "title": "Billing"}}
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: running)
@@ -387,7 +387,7 @@ def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
 def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path, monkeypatch):
     """The open gallery reloads when its tag changes: a folder coming, its page or
     thumbnail landing, a folder archived. Nothing else, or it would reload for nothing."""
-    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())
+    monkeypatch.setattr(scratch, "_writers", lambda *_, **__: set())
     tag = lambda: scratch.tag(scratch.items(tmp_path))  # noqa: E731
     _folder(tmp_path, "one", 1000)
     before = tag()
@@ -436,7 +436,7 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
                                                                           monkeypatch):
     """The card follows its writer to the pane it runs in now (resolve): the tag does too,
     with no search of its own."""
-    monkeypatch.setattr(agent_history, "writers", lambda _p, due: {n: {"session_id": "t"}
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, **_: {n: {"session_id": "t"}
                                                                   for n in due})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {"t": {
         "session_id": "t", "harness": "codex", "running": {"thread": "t"}}})
@@ -444,7 +444,7 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
     writer = [{"pane_id": "%44", "tool": "codex", "activity": "running", "birth": "1"}]
     _resolved(tmp_path)  # its search, answered
     page = scratch.page(tmp_path, writer, [], STYLE, pane_of=lambda _e: "%44")  # %6 closed
-    monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("no search"))
+    monkeypatch.setattr(agent_history, "writers", lambda *_, **__: pytest.fail("no search"))
     tag = lambda states: scratch.tag(scratch.items(tmp_path), states)  # noqa: E731
     assert f"seen={tag(writer)}" in page  # the open gallery's next check: no reload
     scratch.opened(tmp_path, [("wip", 0)], 1, writer)  # Recent: by meta.json's pane alone
@@ -569,7 +569,7 @@ def test_a_revision_is_read_from_its_revisers_pane_not_its_authors_session(tmp_p
     # session), closed since: the reviser is searched for from the mark, found in %44, and
     # never saved as the author; the page's own bar finds it too.
     due = []
-    monkeypatch.setattr(agent_history, "writers", lambda _p, d: due.append(d) or {
+    monkeypatch.setattr(agent_history, "writers", lambda _p, d, **_: due.append(d) or {
         "page": {"session_id": "b"}})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
         "b": {"session_id": "b", "harness": "codex", "running": {"thread": "b"}}})
@@ -641,7 +641,7 @@ def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_pat
     # viewer sends to the writer the transcript finds, and to nobody while none is found.
     found = {}
     monkeypatch.setattr(agent_history, "writers",
-                        lambda _p, due: {n: found[n] for n in due if n in found})
+                        lambda _p, due, **_: {n: found[n] for n in due if n in found})
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         "t2": {"session_id": "t2", "harness": "codex", "running": {"thread": "t2"}}})
     _folder(tmp_path, "plan", 1000, {"pane": "%6"})
@@ -659,7 +659,7 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     # a page %5's Claude wrote stays its own while no writer is found.
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%3"})
     searched = []
-    monkeypatch.setattr(agent_history, "writers", lambda _p, due: searched.append(set(due))
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, **_: searched.append(set(due))
                         or {"atlas": {"session_id": "t2"}})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
         "t2": {"session_id": "t2", "harness": "codex", "running": {"thread": "t2"}}})
@@ -864,3 +864,23 @@ def test_a_page_taken_on_before_its_first_search_is_searched_up_to_that_claim(tm
     os.utime(folder / "meta.json", (5000, 5000))
     _resolved(tmp_path)
     assert searched == [{"audit": (1000, 5000)}]
+
+
+def test_a_session_running_in_another_pane_is_never_saved_as_the_writer(tmp_path, monkeypatch):
+    # A coordinator mentioned the page from %1 before its own writer, in %2, was indexed: no
+    # author yet, rather than the coordinator; once the writer is indexed, it is the one.
+    roots = [{"session_id": "coord", "harness": "claude"}]
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
+        n: hit for n in due if (hit := pick(n, list(roots)))})
+    where = {"coord": "%1", "own": "%2"}
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        s: {"session_id": s, "running": {"pid": 1}} for s in ids})
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    folder = _folder(tmp_path, "help", time.time(), {"pane": "%2"})
+    states = [{"pane_id": p, "tool": "claude", "session": "s"} for p in ("%1", "%2")]
+    pane_of = lambda e: where[e["session_id"]]  # noqa: E731
+    assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] is None
+    assert "agent_session" not in json.loads((folder / "meta.json").read_text())
+    roots.insert(0, {"session_id": "own", "harness": "claude"})
+    scratch._missed.clear()
+    assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] == "own"

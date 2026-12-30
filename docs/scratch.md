@@ -288,7 +288,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   panes, and a restored session is in a new one. tmux-rc asks
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
   session, active between when the folder appeared and when `meta.json` last named its
-  pane, mentioned its path (the latest started, as a session given a page takes it on), and
+  pane, mentioned its path: the one running in that pane while it is open, else the latest
+  started (a session given a page takes it on), never one running in another pane, which
+  only talked of it (the page's own may not be indexed yet: searched again later); and
   writes the answer into `meta.json` as `"agent_session"`, with that pane as
   `"agent_for_pane"`, both marked generated, so it is searched for once per claim. A
   session that takes a page on names its own pane there: another pane than the author was

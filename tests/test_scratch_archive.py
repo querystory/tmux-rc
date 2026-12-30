@@ -13,7 +13,7 @@ from openbus import scratch
 def _no_author_search(monkeypatch):
     """No background search of this machine's agent-history: it holds scratch's search lock
     for seconds, into whichever test waits on it next."""
-    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())
+    monkeypatch.setattr(scratch, "_writers", lambda *_, **__: set())
 
 
 def _folder(root, name):
