@@ -23,7 +23,11 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up" }, Performance: { better: "Faster", worse: "Slower" } };
 const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More complex": "warn", "AI cost up": "warn", Slower: "warn", "Can't be undone": "warn" };
-export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
+// Who approved it, a tag each: {login: whether a commit is dated after it, null when unknown} (pull_requests.facts).
+// Never green: a commit written before an approval can be pushed after it, and the export doesn't say which was reviewed.
+const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
+const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, older]) => APPROVAL[older](who));
+export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -43,7 +47,7 @@ export function plainPr({ href, text, state }, change, diffs) {
 // list above its Merge, the button's look and what an override says. Null where the export knows
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
-const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
+const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
 export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
