@@ -21,3 +21,4 @@ agent-history/agent-history
 
 # make screenshots / screenshots-diff output; only README_SHOTS and website-* are committed (docs/img/).
 .screenshots/
+.claude/worktrees/

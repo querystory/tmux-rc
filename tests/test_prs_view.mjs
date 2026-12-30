@@ -12,10 +12,11 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       const response = await route.fetch(), data = await response.json();
       Object.assign(data.prs.find((p) => p.number === 377), { pane: null });
       Object.assign(data.prs.find((p) => p.number === 398), { repo: "example-org/shop-web" }); // 412's too
+      Object.assign(data.prs.find((p) => p.number === 388), { state: "call", threads: null }); // threads it can't count
       await route.fulfill({ json: data });
     }));
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
-    for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
+    for (const n of [377, 412, 81, 398, 388]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
     const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
@@ -29,10 +30,12 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     assert.match(await what(), /to eval harness\?$/);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-cancel");
-    // Merges of its repository, and of another; asking for a review goes to the PR's own session.
-    for (const [n, to, act] of [[412, "eval harness"], [81, "screenshot refresher"], [398, "flaky test hunter", "Ask again"]]) {
-      await line(n).getByRole("button", { name: act || "Merge" }).click();
-      assert.ok((await what()).endsWith(`to ${to}?`), await what());
+    // Merges of its repository, and of another; asking for a review or resolving threads goes to the PR's own session.
+    const said = { Merge: (url) => `merge ${url}`, "Ask again": (url) => `ask mara to review ${url} again`, "Check threads": (url) => `resolve the review threads on ${url}` };
+    for (const [n, to, act = "Merge"] of [[412, "eval harness"], [81, "screenshot refresher"], [398, "flaky test hunter", "Ask again"], [388, "terraform plan review", "Check threads"]]) {
+      await line(n).getByRole("button", { name: act }).click();
+      const url = await line(n).locator("a[href*='/pull/']").first().getAttribute("href");
+      assert.equal(await what(), `Send "${said[act](url)}" to ${to}?`);
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
@@ -46,7 +49,14 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   const demo = await shared();
   try {
     const sent = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]])));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]]));
+      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #413 Ready, its qs-review a commit behind: Merge anyway sends the same plain merge
+        const response = await route.fetch(), json = await response.json();
+        for (const pr of json.prs || []) if (pr.number === 413) pr.review = { ...pr.review, qs: { ...pr.review.qs, behind: 1 } };
+        await route.fulfill({ response, json });
+      });
+    });
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
@@ -64,6 +74,8 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await bar.locator("[data-pick=merge]").click();
     const groups = await page.locator(".pr-confirm section").evaluateAll((all) => all.map((s) => [s.querySelector("h3").textContent, [...s.querySelectorAll("p")].map((p) => p.textContent.match(/#\d+/)[0]).sort()]));
     assert.deepEqual(groups.toSorted(), [["e2e triage", ["#412"]], ["refunds", ["#413", "#414"]]].toSorted()); // #413 and #414 are both refunds'
+    assert.equal(await page.locator(".pr-confirm p", { hasText: "#413" }).locator(".pr-held").textContent(), "· qs-review clean, but hasn't seen the latest commit");
+    assert.equal(await page.textContent(".pr-confirm [data-pick=go]"), "Merge 3 anyway");
     await page.click(".pr-confirm [data-pick=go]");
     await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
     assert.ok(await bar.isHidden());
@@ -361,12 +373,12 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
   } finally { await demo.close(); }
 });
 
-test("with anything outstanding, Merge anyway lists it above and sends what the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("with anything outstanding, Merge anyway lists it above and sends a plain merge", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
-      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); });
+      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push([decodeURIComponent(r.url()), r.postData(), r.headers()["content-type"]]); });
       await p.route(/\/api\/prs(\?|$)/, async (route) => { // #409's own session is another pane than the one that lists it
         const response = await route.fetch(), json = await response.json();
         for (const pr of json.prs || []) if (pr.number === 409) pr.pane = "%9";
@@ -381,15 +393,17 @@ test("with anything outstanding, Merge anyway lists it above and sends what the 
     assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
     assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
     await line.getByRole("button", { name: "Merge anyway" }).click();
-    const override = /merge https:\S*\/409 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
-    assert.match(await page.textContent("#send-what"), override);
+    const link = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.find((p) => p.number === 409).url;
+    const text = async ([, body, type]) => (await new Response(body, { headers: { "content-type": type } }).formData()).getAll("text");
+    const preview = () => page.textContent("#send-what");
+    assert.equal(await preview(), `Send "merge ${link}" to e2e triage?`);
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.deepEqual(sent, []); // nothing goes before the sheet's Send
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], override); // the form the daemon types into the pane
+    assert.deepEqual(await text(sent[0]), [`merge ${link}`]); // what the daemon types into the pane
     await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
     const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
     assert.equal(await entry.locator(".pr-body").count(), 0);
@@ -398,11 +412,12 @@ test("with anything outstanding, Merge anyway lists it above and sends what the 
     assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
     await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
     assert.equal(await entry.locator(".pr-from button").count(), 0);
-    assert.match(await page.textContent("#send-what"), override);
+    assert.equal(await preview(), `Send "merge ${link}" to api contract diff?`);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
-    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen, not its own (%9)
+    assert.ok(sent.length === 2 && sent[1][0].includes("/%4/compose"), sent[1][0]); // to the pane on screen, not its own (%9)
+    assert.deepEqual(await text(sent[1]), [`merge ${link}`]);
   } finally { await demo.close(); }
 });
 
