@@ -37,10 +37,10 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null, aim = null;
   const picked = new Set(), said = {}, asking = {}, card = document.createElement("div");
   // The search keeps its own node, so typing in it never redraws it under the keyboard.
-  const [top, search, list] = ["div", "label", "div"].map((t) => document.createElement(t));
+  const [top, search, list] = ["div", "div", "div"].map((t) => document.createElement(t));
   card.className = "restore-card";
-  search.className = "stale-search";
-  search.innerHTML = `${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions">`;
+  search.className = "find-row";
+  search.innerHTML = `<div class="find-bar">${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions"></div>`;
   card.append(top, search, list);
   mount.onclick = warning.onclick = open;
   // A pick is the pane, process and session the user saw: one replaced under it is unpicked.
@@ -64,9 +64,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     // A redraw keeps the reader's place: the control they were on keeps focus.
     const on = card.contains(document.activeElement) && document.activeElement, was = on ? on.dataset : {};
     const at = ["pane", "read", "go", "act", "tab", "resume", "forget"].find((k) => was[k]);
-    // In sight before the redraw: inside the scroller, and a row above the sticky bar rather than behind it.
-    const bar = on && card.querySelector(".restore-actions"), v = document.getElementById("landing").getBoundingClientRect();
-    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > v.top && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
+    // In sight before the redraw: inside the scroller, below the pinned filter and above the sticky bar rather than behind either.
+    const [pin, bar] = on ? [card.querySelector(".find-row:not([hidden])"), card.querySelector(".restore-actions")] : [], v = document.getElementById("landing").getBoundingClientRect();
+    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > (pin ? pin.getBoundingClientRect().bottom : v.top) && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
     mount.innerHTML = `${licon("history", 18)}<span><strong>Old sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;
@@ -96,17 +96,17 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
           : `<div class="stale-turns">${t.turns.map(([who, text]) => `<div class="stale-turn ${esc(who)}"><b>${WHO[who] || esc(who)}</b>${who === "assistant" ? `<div class="chat-markdown">${renderChatMarkdown(text)}</div>` : esc(text)}</div>`).join("")}</div>`}`;
     } else {
       const seg = (k, label, n) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${label} <span>${n}</span></button>`;
-      top.innerHTML = `<div class="landing-head"><h2>Old sessions</h2></div>
-        <div class="stale-tabs">${seg("idle", "Idle", shown.length)}${seg("stopped", "Stopped", gone.length)}</div>`;
+      top.innerHTML = '<div class="landing-head"><h2>Old sessions</h2></div>';
+      const tabs = `<div class="stale-tabs">${seg("idle", "Idle", shown.length)}${seg("stopped", "Stopped", gone.length)}</div>`;
       const none = (what) => `<p class="muted">${query.trim() ? `No ${what} sessions match.` : `No ${what} sessions.`}</p>`;
-      list.innerHTML = tab === "stopped"
+      list.innerHTML = tabs + (tab === "stopped"
         ? `<p class="muted">Stopped here; the conversation is kept. Tap one to read it, then Resume or Forget.</p>${gone.length ? gone.map(row).join("") : none("stopped")}`
         : `<p class="muted">Claude sessions with no work, sub-agents, input or messages for days. Tap one to read it; tick it to stop it and keep it resumable.</p>
       ${done.length ? `<div class="stale-done">${licon("circleCheck", 16)}<span><b>${done.length} look done</b><small>Nothing left to do in them</small></span>
         <button type="button" data-act="done"${busy ? " disabled" : ""}>${allDone ? "Clear" : "Select them"}</button></div>` : ""}
       ${shown.length ? `${shown.map(row).join("")}<div class="restore-actions">
         <button type="button" class="primary fab" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length}<span> and keep resumable (${total(chosen)})</span>` : "Stop and keep resumable"}</button>
-        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`;
+        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`);
     }
     list.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
     // Into the reader, focus is on its way back; out of it, on the row it was opened from.
