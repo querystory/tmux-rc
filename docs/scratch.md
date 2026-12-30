@@ -287,12 +287,15 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   to the pane that session runs in now: after a tmux restart the old pane ids name other
   panes, and a restored session is in a new one. tmux-rc asks
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
-  session was active when the folder appeared and mentioned its path, and writes the
-  answer into `meta.json` as `"agent_session"`, with the pane named then as
+  session, active between when the folder appeared and when `meta.json` last named its
+  pane, mentioned its path (the latest started, as a session given a page takes it on), and
+  writes the answer into `meta.json` as `"agent_session"`, with that pane as
   `"agent_for_pane"`, both marked generated, so it is searched for once per claim. A
   session that takes a page on names its own pane there: another pane than the author was
-  found for, the page is that session's, searched for from when `meta.json` was written (a
-  coordinator handing a page to a new session kept sending its feedback to the first). For
+  found for, the page is that session's, searched for from when `meta.json` named it (a
+  coordinator handing a page to a new session kept sending its feedback to the first). The
+  pane is the claim: a Codex session cannot hand a page to another on the same app server
+  by it, as both name that server's pane. For
   a page being updated, the session asked for is the reviser's, active when the
   `updating` mark was written; unless it named its own pane, the author stays the page's
   owner after. The pane

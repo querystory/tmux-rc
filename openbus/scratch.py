@@ -679,8 +679,9 @@ def _work() -> None:
 
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found with the pane it was
-    found for (an update's reviser is kept only in memory): the session at work when the
-    folder appeared, or when meta.json named another pane, as one that takes a page on does."""
+    found for (an update's reviser is kept only in memory): of the sessions at work from when
+    the folder appeared (or meta.json named another pane) until meta.json last named its pane,
+    as one that takes a page on does, the latest-started."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
         for i in filter(_unpaired, todo):
             _save(i, i["found"][0])
@@ -690,7 +691,8 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        hits = agent_history.writers(_MENTION, {i["name"]: (i["since"], i["named"])
+                                                for i in due})
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]

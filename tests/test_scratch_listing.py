@@ -124,11 +124,12 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     (tmp_path / "gone" / "index.html").write_text("rewritten")
     items, _ = _resolved(tmp_path)
     assert items["gone"]["where"] == "Billing"
-    assert calls == [{"gone": 1000, "nobody": 2000}]  # found is stored, a miss waits to retry
+    once = [{"gone": (1000, 1000), "nobody": (2000, 2000)}]
+    assert calls == once  # found is stored, a miss waits to retry
     later = time.time() + scratch._RETRY + 1
     monkeypatch.setattr(scratch.time, "time", lambda: later)
     _resolved(tmp_path)
-    assert calls == [{"gone": 1000, "nobody": 2000}]  # nor ever again: a day old, never found
+    assert calls == once  # nor ever again: a day old, never found
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
@@ -164,7 +165,7 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
 def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
     now, searches = time.time(), []
     monkeypatch.setattr(agent_history, "writers", lambda _p, due: searches.append(due) or {
-        n: {"session_id": "old" if at < now - 50 else "new"} for n, at in due.items()})
+        n: {"session_id": "old" if at < now - 50 else "new"} for n, (at, _) in due.items()})
     archived, live = tmp_path / ".archive", tmp_path
     archived.mkdir()
     _folder(archived, "tides", now - 100)
@@ -579,7 +580,7 @@ def test_a_revision_is_read_from_its_revisers_pane_not_its_authors_session(tmp_p
     assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
     assert scratch.bar(tmp_path, "page", states,
                        lambda e: e.get("running") and "%44")[0] == "Updating"
-    assert due == [{"page": meta.stat().st_mtime}]
+    assert due == [{"page": (meta.stat().st_mtime,) * 2}]
     assert json.loads(meta.read_text())["agent_session"] == "a"
 
 
@@ -846,8 +847,20 @@ def test_a_page_taken_on_by_another_session_is_that_sessions(tmp_path, monkeypat
     (folder / "meta.json").write_text(json.dumps({**meta(), "pane": "%2"}))
     os.utime(folder / "meta.json", (5000, 5000))
     assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2"
-    assert searched == [{"audit": 5000}]
+    assert searched == [{"audit": (5000, 5000)}]
     assert meta() | {"agent_session": "s2", "agent_for_pane": "%2"} == meta()
     assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2" and len(searched) == 1
     (folder / "meta.json").write_text(json.dumps({k: v for k, v in meta().items() if k != "pane"}))
     assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2" and len(searched) == 1  # no claim
+
+
+def test_a_page_taken_on_before_its_first_search_is_searched_up_to_that_claim(tmp_path,
+                                                                             monkeypatch):
+    # Its new session rewrote meta.json before any author was saved: the search spans from
+    # when the folder appeared to that claim, so the session that came later is a candidate.
+    searched = []
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, **_: searched.append(due) or {})
+    folder = _folder(tmp_path, "audit", 1000, {"pane": "%2"})
+    os.utime(folder / "meta.json", (5000, 5000))
+    _resolved(tmp_path)
+    assert searched == [{"audit": (1000, 5000)}]
