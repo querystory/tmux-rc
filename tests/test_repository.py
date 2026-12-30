@@ -32,7 +32,7 @@ def test_github_repository_parses_local_origin(monkeypatch, remote, expected):
     assert repository.github_repository("/repo/worktree") == expected
     assert repository.github_repository("/repo/worktree") == expected
     assert len(calls) == 2  # cache lifetime belongs to the watcher, not this reader
-    assert calls[0][0] == ["git", "-C", "/repo/worktree", "remote", "get-url", "origin"]
+    assert calls[0][0] == [*repository.GIT, "-C", "/repo/worktree", "remote", "get-url", "origin"]
     assert calls[0][1]["timeout"] == 2
 
 

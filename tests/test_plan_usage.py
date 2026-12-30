@@ -238,22 +238,22 @@ def test_an_account_with_no_samples_yet_is_not_limitless(tmp_path, monkeypatch):
 
 
 def test_each_codex_home_is_its_own_account_before_and_after_it_logs(tmp_path):
-    main, demo = tmp_path / ".codex", tmp_path / ".codex-demo"
-    demo.mkdir()  # just signed in: no sessions dir until its first turn
+    main, alt = tmp_path / ".codex", tmp_path / ".codex-work"
+    alt.mkdir()  # just signed in: no sessions dir until its first turn
     (main / "sessions/2026/10/08").mkdir(parents=True)
     week = lambda pct: {"primary": {"used_percent": pct, "window_minutes": 10080,  # noqa: E731
                                     "resets_at": NOW + 60}}
     (main / "sessions/2026/10/08/a.jsonl").write_text(json.dumps(_event(week(9))))
     usage = PlanUsage(History(tmp_path / "h.sqlite3"),
-                      profiles=lambda: [("codex", main), ("codex", demo)])
+                      profiles=lambda: [("codex", main), ("codex", alt)])
     usage.poll([], lambda _: None, now=NOW)
     shown = lambda: [(a["dirs"], a["error"], [w["pct"] for w in a["windows"]])  # noqa: E731
                      for a in usage.report(now=NOW)]
-    assert shown() == [([str(main)], None, [9.0]), ([str(demo)], "no data yet", [])]
-    (demo / "sessions/2026/10/08").mkdir(parents=True)
-    (demo / "sessions/2026/10/08/b.jsonl").write_text(json.dumps(_event(week(30))))
+    assert shown() == [([str(main)], None, [9.0]), ([str(alt)], "no data yet", [])]
+    (alt / "sessions/2026/10/08").mkdir(parents=True)
+    (alt / "sessions/2026/10/08/b.jsonl").write_text(json.dumps(_event(week(30))))
     usage.poll([], lambda _: None, now=NOW + 60)
-    assert shown() == [([str(main)], None, [9.0]), ([str(demo)], None, [30.0])]
+    assert shown() == [([str(main)], None, [9.0]), ([str(alt)], None, [30.0])]
 
 
 def test_a_redirect_never_carries_the_token():
