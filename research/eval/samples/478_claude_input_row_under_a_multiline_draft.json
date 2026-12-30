@@ -1,0 +1,10 @@
+{
+  "description": "Claude Code idle with an unsent draft that wraps over three rows of its input box, and four rows under it (closing rule, three status rows). Whichever draft row the model quotes, the draft runs on to the box's closing rule, so input_below counts the four rows under its last row and the whole draft stays above the fold.",
+  "current_command": "claude",
+  "capture": "● Sorted the bird-sighting log by date and merged the two duplicate heron entries.\n\n✻ Worked for 40s\n\n──────────────────────────────────────────────────────────────────────────────\n❯ thanks, that reads much better. I still want to look over the heron\n  dates against my field notebook tonight before we\n  call the log finished\n──────────────────────────────────────────────────────────────────────────────\n  ~/src/bird-log on main | Opus 5\n  session: +41/-12 lines 18% ctx · $0.90\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "input_below": 4
+  }
+}

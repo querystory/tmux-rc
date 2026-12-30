@@ -14,11 +14,15 @@ minimal dict (idle vs running) so the pipe never breaks.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
+import secrets
 import subprocess
+import tempfile
 import textwrap
 from functools import lru_cache
 from itertools import islice, product
@@ -34,6 +38,7 @@ from .tmux import (
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
+    SIDE_PANEL,
     VISIBLE_SCREEN,
     Pane,
     app_title,
@@ -46,6 +51,8 @@ from .tmux import (
 )
 
 logger = logging.getLogger(__name__)
+INPUT_ROWS = 40  # an agent's status under its input never runs taller than this
+BOX_DRAWING = {chr(c) for c in range(0x2500, 0x2580)} | {" "}  # an input box's rules
 
 # Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
 # watcher/fallback call an obviously-idle shell "idle" without an LLM call.
@@ -651,7 +658,7 @@ def _ground_visible_fields(
         if retry and isinstance(retry.get("links"), list) and retry["links"]:
             result["links"] = retry["links"]
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
-                        "offers", "copyables", "fresh", "recent_sessions")
+                        "offers", "copyables", "fresh", "recent_sessions", "input_row")
         if result.get("tool") == "omp":  # a rejected rewind leaves the tables it never read
             state_fields += ("subagents", *(("tables", "tasks") if bad_question else ()))
         for key in state_fields:
@@ -1323,6 +1330,67 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+@lru_cache(maxsize=1)
+def _row_secret() -> bytes:
+    """A random key only this user can read, kept across restarts so a restored card still
+    finds its row: the digest it keys tells no one else anything of a draft."""
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    path = state / "tmux-rc" / "row-key"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent)  # 0600, one per attempt
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(secrets.token_bytes(32))
+            with contextlib.suppress(FileExistsError):  # another worker made one first: use it
+                os.link(tmp, path)
+        finally:
+            os.unlink(tmp)
+    if len(key := path.read_bytes()) != 32:  # damaged: no fold, rather than a failed card
+        raise OSError(f"{path} is not a row key")
+    return key
+
+
+def _row_key(row, pane: str) -> str:
+    """A row's identity in one pane, spacing and a box's side bars aside: a keyed digest, so
+    a card that keeps it (to recount after a reflow) holds nothing of an unsent draft, not
+    even that two panes hold the same one."""
+    bare = " ".join(row.split()).strip("│ ") if isinstance(row, str) else ""
+    try:
+        return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(), key=_row_secret(),
+                                        digest_size=8).hexdigest()
+    except (UnicodeEncodeError, OSError):  # a mangled quote (half an emoji), or no key store:
+        return ""  # it matches no row, and the card goes without a fold
+
+
+def place_input(card: dict, text: str, pane: str) -> bool:
+    """Count the rows with text this screen draws under the card's input_row (a _row_key),
+    the last of its bottom INPUT_ROWS that is that row, as `input_below`: never the model's
+    own count, and blank rows aside, which the phone may squeeze or style. The row is dropped
+    where the screen does not show it; False when it had one to drop."""
+    card.pop("input_below", None)
+    # Beside a side panel the phone draws rows the read does not see: no count fits both.
+    if not (key := card.pop("input_row", None)) or SIDE_PANEL in text:
+        return True
+    raw = _visible(text).split("\n")
+    rows = [r.strip() for r in raw]
+    # The whole row; failing that, an empty box's one-character glyph where the box draws a
+    # hint after it (Gemini's).
+    near = [i for i, r in enumerate(rows) if r][-INPUT_ROWS:]
+    at = [i for i in near if _row_key(rows[i], pane) == key] \
+        or [i for i in near if _row_key(rows[i].strip("│ ")[:1], pane) == key]
+    if not at:
+        return False
+    # A draft wraps onto the rows under its first, down to the rule closing its box, which
+    # starts the row (a rule indented or between side bars is the draft's own), and the fold
+    # goes under the last of them. With no box (Codex) the quoted row is all we know.
+    end = next((i - 1 for i in range(at[-1] + 1, len(rows)) if "─" in rows[i]
+                and set(rows[i]) <= BOX_DRAWING and raw[i][:1] not in " │"), at[-1])
+    if below := sum(map(bool, rows[end + 1:])):
+        card.update(input_row=key, input_below=below)
+    return True
+
+
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
     """Keep the model's "fresh" (an agent at its welcome screen, no conversation yet), or
     read it off a startup banner (_BANNER_RE), only where nothing on screen contradicts
@@ -1766,6 +1834,16 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
+    # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu,
+    # key prompt or settings panel read off the screen is no place to type, nor the composer
+    # an agent left above the shell it exited to, whatever row the model quotes.
+    question = result.get("question")
+    style = question.get("answer_style") if isinstance(question, dict) else None
+    if result.get("rewind") or result.get("tool") == "shell" or style in ("menu", "cursor", "key") \
+            or _tabbed_panel_open(visible):
+        result.pop("input_row", None)
+    result["input_row"] = _row_key(result.get("input_row"), pane.id)
+    place_input(result, text, pane.id)
     # The PRs a question asks about are grounded as the ones the session works on are.
     said = "\n".join([*(prior or []), text])
     for owner, field in ((result, "working_prs"), (result.get("question"), "prs")):

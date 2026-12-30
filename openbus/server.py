@@ -1268,7 +1268,10 @@ def _state() -> dict:
         # with no panes, would read as all its panes closed
         fleet = copy.copy(fleet)
         fleet.peers = {name: replace(peer) for name, peer in fleet.peers.items()}
+    # The input row's digest is the daemon's own (classify._row_key): the phone needs its count.
     panes = [dict(s) for s in w.states]
+    for s in panes:
+        s.pop("input_row", None)
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
         places = {t["path"]: t for t in held.rows}
         for s in panes:

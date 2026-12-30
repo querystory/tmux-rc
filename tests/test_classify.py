@@ -11,6 +11,8 @@ from openbus import tmux
 from openbus.classify import VISIBLE_SCREEN, bootstrap, classify
 from openbus.tmux import Pane
 
+ROW_SECRET = classify_mod._row_secret  # the real store, before conftest swaps in a test key
+
 
 def test_opaque_session_identifiers_are_not_titles():
     for name in ("00000000-0000-7000-8000-000000000001", " ABCDEF0123456789 "):
@@ -1103,12 +1105,14 @@ def test_claude_title_above_status_bar_is_preserved():
 def test_stale_question_is_reread_from_visible_screen_only():
     read, calls = _reads(
         {"tool": "codex", "activity": "waiting", "question": {"prompt": "Update now?"}},
-        {"tool": "codex", "activity": "idle", "headline": "Ready for a request"})
-    capture = "Update now?\n\x1e[visible screen]\x1f\n› Ask Codex to do anything"
+        {"tool": "codex", "activity": "idle", "headline": "Ready for a request",
+         "input_row": "› Ask Codex to do anything"})
+    capture = "Update now?\n\x1e[visible screen]\x1f\n› Ask Codex to do anything\n\n  gpt-5 high"
     result = classify(_pane("node"), capture, read)
     assert len(calls) == 2 and "Update now?" not in calls[1]
     assert "question" not in result and "waiting_on" not in result
     assert result["activity"] == "idle"
+    assert result["input_below"] == 1  # the re-read's input row, its blank row aside
 
 
 @pytest.mark.parametrize("row", [
@@ -2308,3 +2312,63 @@ def test_agy_s_own_run_state_reaches_the_model_on_agy_panes_only():
     screen = f"{VISIBLE_SCREEN}\n> \n"  # a rejected ask is re-read only on a marked screen
     classify(_pane("agy"), screen, llm_fn=lambda _s, text: sent.append(text) or ask, turn_live=True)
     assert len(sent) == 2 and all("agy run state is 'running'" in text for text in sent)
+
+
+def test_the_row_key_outlives_a_restart_and_only_its_owner_reads_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ROW_SECRET.cache_clear()
+    key = ROW_SECRET()
+    ROW_SECRET.cache_clear()  # a restart
+    assert ROW_SECRET() == key and len(key) == 32
+    assert (tmp_path / "tmux-rc" / "row-key").stat().st_mode & 0o777 == 0o600
+    ROW_SECRET.cache_clear()
+
+
+def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
+    """The open terminal rests on the row the model names, so it must be one near the end."""
+    screen = "● Done.\n\n────\n│ ❯ draft │\n────\n  ~/src on main\n  ⏵⏵ accept edits on\n"
+    for said, want in (("❯ draft", 3), ("│ ❯  draft │", 3), ("❯ other", None), ("", None)):
+        r = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
+                                                     "input_row": said}))
+        assert (r.get("input_below"), "input_row" in r) == (want, want is not None), said
+    # Rows are the terminal's: a line separator inside a status row is not one.
+    r = classify(_pane("claude"), screen.replace("on main", "on\u2028main"),
+                 _llm({"tool": "claude", "activity": "idle", "input_row": "❯ draft"}))
+    assert r.get("input_below") == 3
+    # A draft wrapped over rows, a paragraph break and all, rests on the last row in its box;
+    # Gemini's empty box is its glyph, whatever hint it draws after it; a Codex input has no
+    # box, so its status rows straight under it are not draft.
+    for tool, shown, said, want in (
+            ("claude", screen.replace("│ ❯ draft │", "❯ a long\n\n  draft"), "❯ a long", 3),
+            ("claude", screen.replace("│ ❯ draft │", "❯ a long\n\n  draft"), "draft", 3),
+            ("claude", screen.replace("│ ❯ draft │", "❯ a long\n  ───\n  draft"), "❯ a long", 3),
+            ("gemini", "✦ Done.\n╭────╮\n│ > Press 'Esc' for NORMAL mode. │\n╰────╯\n [INSERT]\n",
+             ">", 2),
+            ("gemini", "✦ Done.\n╭────╮\n│ > one │\n│     │\n│ ─── │\n│ two │\n╰────╯\n [INSERT]\n",
+             "> one", 2),
+            ("claude", screen.replace("│ ❯ draft │", "❯ a long\n  session:").replace(
+                "~/src on main", "session: 9%"), "session:", 3),
+            ("codex", "• Done.\n› fix it\n  gpt-6 · ~/src · Ready\n", "› fix it", 1),
+            ("claude", screen.replace("│ ❯ draft │", "❯") + "❯ main\n", "❯", 4)):
+        r = classify(_pane(tool), shown, _llm({"tool": tool, "activity": "idle",
+                                               "input_row": said}))
+        assert r.get("input_below") == want, (tool, said)
+    # A quote the model mangled (half an emoji) is no match, and the card stands.
+    r = classify(_pane("claude"), "❯ ?\n" + screen, _llm({"tool": "claude", "activity": "idle",
+                                                          "input_row": "❯ \ud83d"}))
+    assert r["activity"] == "idle" and "input_below" not in r
+
+
+def test_a_menu_read_off_the_screen_has_no_input_row():
+    screen = "Run the tests?\n❯ 1. Yes\n  2. No\n  3. Tell Claude what to do\n────\n  Esc to quit\n"
+    r = classify(_pane("claude"), screen, _llm({
+        "tool": "claude", "activity": "waiting", "waiting_on": "user", "input_row": "❯ 1. Yes",
+        "input_below": 2,
+        "question": {"prompt": "Run the tests?", "options": ["Yes", "No", "Tell Claude what to do"],
+                     "answer_style": "menu"}}))
+    assert r.get("question") and "input_below" not in r
+    # Nor is the composer an agent left above the shell it exited to.
+    left = "────\n❯ draft\n────\n  ⏵⏵ accept edits on\n\ndev@box:~/src$ "
+    r = classify(_pane("bash"), left, _llm({"tool": "claude", "activity": "idle",
+                                             "input_row": "❯ draft"}))
+    assert r["tool"] == "shell" and "input_below" not in r

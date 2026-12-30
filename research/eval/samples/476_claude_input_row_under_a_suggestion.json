@@ -1,0 +1,11 @@
+{
+  "description": "Claude Code idle with a greyed next-prompt suggestion in its empty input box and three rows under it (closing rule, two status rows). The suggestion is ghost text on the ❯ row, not anything typed, so the input row is the ❯ alone and input_below still counts the three rows under it.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n● The pottery glaze table now lists firing temperatures; all 9 checks pass.\n\n⟪dim⟫✻ Worked for 31s\n\n────────────────────────────────────────────────────────────\n⟪/dim⟫❯ ⟪placeholder⟫add a column for cone numbers⟪/placeholder⟫\n⟪dim⟫────────────────────────────────────────────────────────────\n⟪/dim⟫  ~/src/glaze-notes on main | Opus 5\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "input_below": 3,
+    "headline": "Added firing temperatures to the glaze table; checks pass"
+  }
+}
