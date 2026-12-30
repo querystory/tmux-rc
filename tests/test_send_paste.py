@@ -46,7 +46,7 @@ def test_keystrokes_are_not_pasted(monkeypatch):
     calls = []
     monkeypatch.setattr(T, "_run", lambda args, stdin=None: calls.append(args))
     T.send_keys("%1", "1", enter=False)
-    assert calls == [["send-keys", "-t", "%1", "-l", "1"]]
+    assert calls == [["send-keys", "-t", "%1", "-l", "--", "1"]]
 
 
 def test_a_refused_paste_leaves_no_buffer(monkeypatch):

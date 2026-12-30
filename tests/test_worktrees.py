@@ -3,6 +3,7 @@ import subprocess
 from threading import Event
 
 from openbus import worktrees
+from openbus.repository import github_repository
 from openbus.worktrees import Worktrees, scan
 
 
@@ -52,3 +53,13 @@ def test_where_names_the_innermost_worktree():
     assert held.where("/w/app/.worktrees/fix/a") == held.rows[1]
     assert held.where("/w/apple") is None
     assert held.where(None) is None
+
+
+def test_a_git_dir_committed_as_a_plain_folder_is_not_a_repository(tmp_path):
+    """Its config is whoever wrote the repository's, and names programs for git to run."""
+    repo = tmp_path / "repo"
+    _git("init", "-b", "main", str(repo), cwd=tmp_path)
+    _git("init", "--bare", str(repo / "docs"), cwd=tmp_path)
+    _git("remote", "add", "origin", "git@github.com:example-org/shop-api.git", cwd=repo / "docs")
+    assert scan([str(repo / "docs")], Event()) == []
+    assert github_repository(str(repo / "docs")) is None

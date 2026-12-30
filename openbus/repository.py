@@ -5,6 +5,10 @@ from __future__ import annotations
 import re
 import subprocess
 
+# git, asked from a folder a pane sits in. A repository can commit a folder that is a bare
+# repository itself, whose config names programs for git to run: only a .git is found there.
+GIT = ("git", "-c", "safe.bareRepository=explicit")
+
 _GITHUB_REMOTE = re.compile(
     r"^(?:git@github\.com:|ssh://git@(?:ssh\.)?github\.com(?::[0-9]+)?/"
     r"|(?:https?|git)://github\.com(?::[0-9]+)?/)"
@@ -22,7 +26,7 @@ def github_repository(cwd: str) -> str | None:
         return None
     try:
         remote = subprocess.run(
-            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            [*GIT, "-C", cwd, "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             check=True,

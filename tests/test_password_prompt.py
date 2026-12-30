@@ -200,7 +200,7 @@ FROM_PS = "     99999\n"
 def test_text_goes_unless_the_row_is_another_groups_prompt(
         monkeypatch, icanon, tcget, proc, ps, screen, goes):
     calls = _send(monkeypatch, icanon=icanon, tcget=tcget, proc=proc, ps=ps, screen=screen)
-    assert calls == ([["send-keys", "-t", "%9", "-l", "hello"]] if goes else [])
+    assert calls == ([["send-keys", "-t", "%9", "-l", "--", "hello"]] if goes else [])
 
 
 def test_password_prompt_uses_single_tmux_call(monkeypatch):
