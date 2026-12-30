@@ -572,8 +572,9 @@ def _after_reply(question, view: str) -> str | None:
     output is indented) below a Claude text question and above its input box: the user
     answered it there, so only what follows is current. With no input box a dialog holds
     the screen, and its ❯ row is a cursor, not a turn."""
-    prompt = question.get("answer_style", "text") == "text" and _question_prompt(question)
-    found = prompt and _last_occurrence(prompt, view)
+    prompt = _question_prompt(question)
+    text = prompt and question.get("answer_style", "text") == "text"
+    found = text and _last_occurrence(prompt, view)
     *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
     rows = _USER_ROW_RE.finditer(view, found.end(), box.start()) if found and box else ()
     reply = next((m.start() for m in rows if view[m.start()] in PROMPT_GLYPHS), None)

@@ -2016,6 +2016,8 @@ def test_a_claude_question_the_user_answered_below_is_not_asked_again():
     result = classify(_pane("claude"), screen, read)
     assert len(calls) == 2 and old not in calls[1] and "Built the simpler A" in calls[1]
     assert "question" not in result and result["activity"] == "idle"
+    read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
+    assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask
     # A draft the user is typing into the input box is no answer yet, nor is an example
     # prompt row in Claude's own (indented) output.
     for below in ("", "\n  ❯ git status\n"):
