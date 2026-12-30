@@ -265,18 +265,22 @@ function bindDraft(id, value) {
   return value;
 }
 
+// Moving a node drops the focus from inside it: give it back.
+const moved = (node, move) => { const had = node.contains(document.activeElement) && document.activeElement; move(); if (had && document.activeElement !== had) had.focus({ preventScroll: true }); };
+// `node` put `where` ("before" or "after") `at`, unless it is there: a move resets its scroll.
+const place = (node, where, at) => { if (at[where === "after" ? "nextElementSibling" : "previousElementSibling"] !== node) moved(node, () => at[where](node)); };
 // Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
 function reconcile(parent, values, keyOf, build, update) {
-  const previous = new Map([...parent.children].map((node) => [node._key, node]));
+  const previous = new Map([...parent.children].map((node) => [node._key, node])), keys = values.map((value, index) => keyOf(value, index)), kept = new Set(keys);
+  previous.forEach((node, key) => { if (!kept.has(key)) node.remove(); }); // gone first, so no kept node is moved past one (a move resets its scroll)
   values.forEach((value, index) => {
-    const key = keyOf(value, index);
+    const key = keys[index];
     const node = previous.get(key) || build(value);
     previous.delete(key);
     node._key = key;
     update(node, value, index);
-    if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
+    if (parent.children[index] !== node) moved(node, () => parent.insertBefore(node, parent.children[index] || null));
   });
-  previous.forEach((node) => node.remove());
 }
 
 async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
@@ -400,7 +404,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 // Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
 // phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
 let listShown = false; // the first list to load is not news
-const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
+const kids = (box, which = "*") => [...$(box).children].flatMap((node) => node.id === "banners" ? [...node.children] : node).filter((node) => node.matches(which)); // the banners' box has no box
 // (forget() takes a list by its place here.)
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
@@ -602,7 +606,7 @@ function helpButton(button = document.createElement("button")) {
 }
 helpButton($("need-head").lastChild);
 const catchShown = () => piledUp() || !!catchRun;
-const renderSidebar = setupSidebar({ bind: bindDraft, licon, helpButton, piledUp: catchShown, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+const renderSidebar = setupSidebar({ bind: bindDraft, licon, helpButton, piledUp: catchShown, reconcile, place, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -694,21 +698,22 @@ function renderList() {
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
 // Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
 // it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
-// pinned, and one that starts asking becomes a card in its place there. Only a list that is about
-// who needs you (their tab, a shared link's) has no such group.
+// pinned, then the plan meters and banners; one that starts asking becomes a card in its place
+// there. Only a list that is about who needs you (their tab, a shared link's) has no such group.
 function renderPhoneList(subset, query) {
+  const BANNERS = [{ key: "usage" }, { key: "banners" }]; // moved in by id
   const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
   subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
     : [...new Set(subset.map((p) => p.session))].flatMap((session) => [{ heading: session || "Session", key: `session:${session}` }, ...subset.filter((p) => p.session === session)]);
   // Headings tell the pinned from the rest, which may have its own (its sessions').
-  const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : rest;
+  const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, ...BANNERS, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : [...BANNERS, ...rest];
   // A card for answers to tap: a question's, or a finished turn's offers.
   // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
   const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
-  reconcile($("pane-list"), rows, (p) => p.heading ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => {
-    if (p.heading) { const node = document.createElement("h2"); node.className = "session-label"; return node; }
+  reconcile($("pane-list"), rows, (p) => !p.pane_id ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => { // a pane is told by its id, whatever else it carries
+    if (!p.pane_id) return p.heading ? Object.assign(document.createElement("h2"), { className: "session-label" }) : $(p.key);
     if (!carded(p)) return makeRow(p);
     const card = document.createElement("div");
     card.className = "pane-card";
@@ -716,7 +721,7 @@ function renderPhoneList(subset, query) {
     renderSidebar.answers.add(card);
     return card;
   }, (node, p) => {
-    if (p.heading) return text(node, p.heading);
+    if (!p.pane_id) return p.heading && text(node, p.heading);
     node._p = p;
     markEnding(node, p);
     node.classList.toggle("outside", outside.has(p.pane_id));
@@ -967,6 +972,7 @@ const paintUsage = steady(() => {
   // strip's last card (usage.js).
   const all = accounts.usage(usage), several = accounts.any();
   const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
+  if (WIDE.matches) place($("usage"), "after", $("usage-handle")); // out of a phone's list first: a redraw where it doesn't show drops its focus
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown);
   usageEnd($("usage"), shown, moreUsage(quiet)); // a tap on "+N" opens Plan usage, as the strip's does
@@ -1443,7 +1449,7 @@ async function refreshCached(force) {
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
   if (u.status === "fulfilled") usage = u.value.accounts || [];
-  paintLive(() => { paintUsage(); render(); }); // a phone's strip stands above the list
+  paintLive(() => { paintUsage(); render(); }); // a phone's strip leads the list, after Pinned
 }
 
 // The tab's title and icon: the view's, or the scratch viewer's page over it.
@@ -2231,7 +2237,7 @@ async function pollState(signal) {
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
-      showMoves(() => { stale.update(local); sideBySide.update(local); render(); tellMoved(); })(); listShown = true; // their rows stand above the list
+      showMoves(() => { stale.update(local); sideBySide.update(local); render(); tellMoved(); })(); listShown = true; // their rows lead the list, after Pinned
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {
