@@ -708,10 +708,9 @@ def _search(todo: list[dict], pane_of) -> None:
             if ask := [r["session_id"] for r in roots if r["session_id"] not in panes]:
                 if (live := agent_history.get_many(ask)) is None:  # can't tell: ask again later
                     return None
-                for sid in ask:  # "?": running, or maybe, where no pane of ours shows it
-                    e = live.get(sid) or {}
-                    panes[sid] = e and (pane_of(e) or "?" if e.get("running")
-                                        or e.get("running_unknown") else None)
+                for sid in ask:  # "?": running where no pane of ours shows it. One its
+                    e = live.get(sid) or {}  # harness can't tell (Freehand) may have ended
+                    panes[sid] = e and (pane_of(e) or "?" if e.get("running") else None)
             return next((r for r in roots if panes[r["session_id"]] == pane),
                         next((r for r in roots if not panes[r["session_id"]]), None))
         hits = agent_history.writers(

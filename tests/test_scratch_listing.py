@@ -936,3 +936,15 @@ def test_a_codex_page_is_never_credited_to_a_session_running_elsewhere(tmp_path,
     scratch._missed.clear()
     item = _resolved(tmp_path, states, pane_of=lambda e: pane_of(e["session_id"]))[0]["tv"]
     assert (item["session_id"], item["pane"]) == ("revive", "%275")
+
+
+def test_a_writer_whose_harness_cannot_tell_it_runs_is_still_found(tmp_path, monkeypatch):
+    # Freehand has no liveness probe: its writer reads as running_unknown, never "elsewhere".
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
+        n: hit for n in due if (hit := pick(n, [{"session_id": "f", "harness": "freehand"}]))})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        s: {"session_id": s, "running_unknown": True} for s in ids})
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    _folder(tmp_path, "notes", time.time(), {"pane": "%2"})
+    states = [{"pane_id": "%2", "tool": "freehand", "session": "s"}]
+    assert _resolved(tmp_path, states)[0]["notes"]["session_id"] == "f"
