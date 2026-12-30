@@ -291,6 +291,7 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
         owner = sbs.owners(states)
         assert owner(pages[1])  # a subagent's page, asked about first, has no such word
         assert not owner({**pages[0], "session_id": "conv", "writer": {"harness": "claude"}})
+        assert not owner(pages[1])  # asked about after, it is held to that word too
     asked.clear()
     monkeypatch.setattr(sbs.agent_history, "get", lambda sid: asked.append(f"live {sid}"))
     assert not sbs.owners([])(pages[0])
