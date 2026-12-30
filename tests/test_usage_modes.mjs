@@ -156,6 +156,8 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
+  // Another machine's pane: the launcher is this machine's, so no Restart.
+  assert.equal(quotaNext({ ...pane, pane_id: "lab:%3" }, [{ ...login, panes: ["lab:%3"] }]).launcher, undefined);
 });
 
 test("a move names the account it went to, unless that is only the agent's own name", async () => {

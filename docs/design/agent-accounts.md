@@ -45,8 +45,10 @@ such a target listed but says the copy would stay on the same login and its limi
 the user wondering where the account went. Neither the email nor the shown name is the key:
 one email in two organisations is two plans, and names are display values, so without an
 organisation id no match is claimed.
-The credentials file is never opened by this code: Codex keeps no non-secret identity
-file, so only the presence of its login file is checked. The old meter labels (the email's
+Codex keeps no non-secret identity file, so its login is signed in when `auth.json`
+exists, and that file is read for one thing only: the user and workspace ids in its
+id_token, digested into the `identity` a hub merges accounts on
+([multi-machine.md](multi-machine.md)). No token, id or email is kept, logged or returned. The old meter labels (the email's
 local part, or the full email on a clash) are gone: for one person with two plans they put
 the same full email on every meter.
 
@@ -181,8 +183,9 @@ From Settings → Manage accounts… → Add account, or "+ Add account" in New 
    same rules as you type, to say why before the server refuses. Codex is signed in
    when `auth.json` exists or, failing that, when `codex login status` says so: its login
    can live in the OS keyring instead, where no file shows it. Apart from the replayed
-   callback, tmux-rc never shows a password field, never handles a token and never drives
-   the login; it only polls the dir's non-secret account info until it appears. That
+   callback, tmux-rc never shows a password field, never uses a token and never drives
+   the login (Codex's id_token is only decoded locally for the digest below); it only polls the dir's account info until it appears (for Codex, the
+   digest of the ids in its `auth.json`, as below). That
    keeps the credential boundary where the provider put it.
 4. **Done:** the identity read from that info, and a pre-ticked "make it the default for
    session X".
@@ -362,7 +365,9 @@ refused, nothing is opened, and the sheet offers AI Handoff instead.
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
-  a Claude or Codex account never reads one. The Plan usage meter is the exception it
+  a Claude account never reads one. Codex keeps no other identity, so its `auth.json` is
+  read locally for its user and workspace ids, kept only as their digest; no token or id
+  is kept or returned. The Plan usage meter is the exception it
   always was: it reads each metered account's OAuth token in-process to fetch its limits
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
   pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one

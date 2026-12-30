@@ -191,7 +191,8 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") selecting(false);
   if (e.key === " " && e.target.role === "checkbox") { e.preventDefault(); e.target.click(); } }); // Space ticks, as a checkbox does
 for (const b of bar.querySelectorAll("[data-act]"))
   b.onclick = () => { busy = true; count(); // once, until the app answers
-    parent.postMessage({ scratch: b.dataset.act, names: picked().map((a) => a.dataset.name) }, "*"); };
+    parent.postMessage({ scratch: b.dataset.act, names: picked().map((a) => a.dataset.name),
+      machines: Object.fromEntries(picked().map((a) => [a.dataset.name, a.dataset.machine])) }, "*"); };
 for (const b of document.querySelectorAll(".who")) b.onclick = () => { box.value = b.textContent; filter(); };
 // Grid or list. Remembered where the browser allows it; the sandbox usually doesn't, and
 // inside the app the app keeps the choice: each side posts it to the other.
