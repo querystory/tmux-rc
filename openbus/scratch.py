@@ -698,8 +698,10 @@ def _search(todo: list[dict], pane_of) -> None:
             _reconciled[0] = now
         claims, daemons, panes = {i["name"]: i["pane"] for i in due}, daemon_panes(), {}
         def pick(name: str, roots: list[dict]) -> dict | None:
-            if not (pane := claims[name]):  # no pane to check: only a session that wrote it
-                return next((r for r in roots if r.get("wrote")), None)
+            # Only a session that wrote into the folder, itself or by a subagent: one that
+            # only linked to it never made it. Then the pane named, if open, says which.
+            if not (roots := [r for r in roots if r.get("wrote")]) or not (pane := claims[name]):
+                return roots[0] if roots else None
             # A Codex session names the pane that started its app server, whatever runs there
             # now: the latest started claims the pane named, and only Codex claims a daemon's.
             # Any other session only by running in the pane named, or nowhere.

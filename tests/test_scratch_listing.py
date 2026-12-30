@@ -875,7 +875,7 @@ def test_a_page_taken_on_before_its_first_search_is_searched_up_to_that_claim(tm
 def test_a_session_running_in_another_pane_is_never_saved_as_the_writer(tmp_path, monkeypatch):
     # A coordinator mentioned the page from %1 before its own writer, in %2, was indexed: no
     # author yet, rather than the coordinator; once the writer is indexed, it is the one.
-    roots = [{"session_id": "coord", "harness": "claude"}]
+    roots = [{"session_id": "coord", "harness": "claude", "wrote": True}]
     monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
         n: hit for n in due if (hit := pick(n, list(roots)))})
     where = {"coord": "%1", "own": "%2"}
@@ -891,7 +891,7 @@ def test_a_session_running_in_another_pane_is_never_saved_as_the_writer(tmp_path
     scratch._missed.clear()
     assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] is None
     where["coord"] = "%1"
-    roots.insert(0, {"session_id": "own", "harness": "claude"})
+    roots.insert(0, {"session_id": "own", "harness": "claude", "wrote": True})
     scratch._missed.clear()
     assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] == "own"
 
@@ -921,7 +921,7 @@ def test_a_codex_page_is_never_credited_to_a_session_running_elsewhere(tmp_path,
     # nor the Claude in %40; once found, the Codex session is.
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%40"})
     monkeypatch.setattr(scratch, "made_in", lambda *_: True)
-    roots = [{"session_id": "coord", "harness": "claude"}]
+    roots = [{"session_id": "coord", "harness": "claude", "wrote": True}]
     monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
         n: hit for n in due if (hit := pick(n, list(roots)))})
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
@@ -932,7 +932,7 @@ def test_a_codex_page_is_never_credited_to_a_session_running_elsewhere(tmp_path,
     pane_of = {"coord": "%1", "revive": "%275"}.get
     assert _resolved(tmp_path, states, pane_of=lambda e: pane_of(e["session_id"]))[0][
         "tv"]["session_id"] is None
-    roots.insert(0, {"session_id": "revive", "harness": "codex"})
+    roots.insert(0, {"session_id": "revive", "harness": "codex", "wrote": True})
     scratch._missed.clear()
     item = _resolved(tmp_path, states, pane_of=lambda e: pane_of(e["session_id"]))[0]["tv"]
     assert (item["session_id"], item["pane"]) == ("revive", "%275")
@@ -940,8 +940,9 @@ def test_a_codex_page_is_never_credited_to_a_session_running_elsewhere(tmp_path,
 
 def test_a_writer_whose_harness_cannot_tell_it_runs_is_still_found(tmp_path, monkeypatch):
     # Freehand has no liveness probe: its writer reads as running_unknown, never "elsewhere".
+    found = {"session_id": "f", "harness": "freehand", "wrote": True}
     monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
-        n: hit for n in due if (hit := pick(n, [{"session_id": "f", "harness": "freehand"}]))})
+        n: hit for n in due if (hit := pick(n, [found]))})
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         s: {"session_id": s, "running_unknown": True} for s in ids})
     monkeypatch.setattr(scratch, "made_in", lambda *_: True)
@@ -972,3 +973,19 @@ def test_a_page_naming_no_pane_is_only_ever_its_writers(tmp_path, monkeypatch):
     (tmp_path / "lead.jsonl").write_text("see https://host/scratch/map/ for it")
     scratch.maker(root, "map", [])
     assert not (root / "map" / "meta.json").exists()
+
+
+def test_a_session_that_only_linked_to_a_page_is_never_its_writer(tmp_path, monkeypatch):
+    # Neither a Codex session naming the app server's pane, nor one that has ended, makes a
+    # page it only linked to: only writing a file there does.
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%6"})
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
+        n: hit for n in due if (hit := pick(n, [{"session_id": "cx", "harness": "codex"},
+                                                {"session_id": "old", "harness": "claude"}]))})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {s: {"session_id": s} for s in ids})
+    _folder(tmp_path, "plan", time.time(), {"pane": "%6"})
+    _folder(tmp_path, "notes", time.time(), {"pane": "%2"})
+    states = [{"pane_id": p, "tool": "claude", "session": "s"} for p in ("%2", "%6")]
+    items = _resolved(tmp_path, states)[0]
+    assert (items["plan"]["session_id"], items["notes"]["session_id"]) == (None, None)

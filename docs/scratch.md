@@ -290,10 +290,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   session, active between when the folder appeared and when `meta.json` last named its
   pane, mentioned its path: the one running in that pane while it is open, else the latest
   started (a session given a page takes it on), never one running in another pane, which
-  only talked of it (the page's own may not be indexed yet: searched again later). With no
-  pane open to check against, only a session that wrote into the folder (a write tool, a
-  patch, a shell command putting a file there, or one of its subagents doing so) is its
-  writer: one that only linked to it never is. A
+  only talked of it (the page's own may not be indexed yet: searched again later). And
+  only a session that wrote into the folder (a write tool, a patch, a shell command putting
+  a file there, or one of its subagents doing so) is ever its writer: one that only linked
+  to it never is. A
   Codex session names the pane that started its app server, whatever runs there now: one
   that is the latest started to name the page is its writer, and only a Codex session ever
   is for an app server's pane. A session counts as active until its transcript last
