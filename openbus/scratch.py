@@ -630,8 +630,9 @@ def _due(todo: list[dict]) -> list[dict]:
     of transcripts for seconds, every _RETRY."""
     now = time.time()
     for i in todo:
-        if i["session_id"] and not i["found"][1] and i["found"][2]:  # saved without its pane
-            _save(i, i["session_id"])
+        saved, at, pane = i["found"]
+        if saved and pane and not (at or i["updating"]):  # saved before its pane was
+            _save(i, saved)
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
