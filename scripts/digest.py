@@ -27,6 +27,7 @@ from openbus.repository import github_repository
 from openbus.scratch import locked
 from openbus.scratch_markdown import tokens
 from openbus.scratch_publish import finished, stamp
+from openbus.spend import call, records, transcripts
 from openbus.worktrees import _git
 
 DAY = 86400
@@ -39,9 +40,6 @@ STATES = {"stuck": "Stuck", "held": "Live on your machine, not on main",
           "open": "In progress", "main": "Live on main"}
 SIZES = ((.6, "most"), (.45, "half"), (.3, "a third"), (.24, "a quarter"), (.17, "a fifth"),
          (.1, "an eighth"), (0, "small"))
-# List $ per 1M tokens (input, output, cache read) by model family: effort is for comparing
-# themes, not for paying. A cache write costs 1.25x input, 2x when kept for an hour.
-PRICE = {"opus": (4, 20, .2), "sonnet": (2, 10, .1), "haiku": (.1, .5, .01), "fable": (8, 40, .2)}
 FIELDS = """number title url state isDraft updatedAt mergedAt closedAt mergeable reviewDecision
 headRefName headRefOid baseRefName bodyText
 repository { nameWithOwner defaultBranchRef { name } }
@@ -105,14 +103,6 @@ def hidden(repo: str | None) -> str:
     return "Private work" if repo and repo.split("/")[-1].lower() in names else ""
 
 
-def cost(model: str, u: dict) -> float:
-    i, o, r = next((v for k, v in PRICE.items() if k in model), PRICE["opus"])
-    write = u.get("cache_creation_input_tokens", 0)
-    hour = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0)
-    return (u.get("input_tokens", 0) * i + u.get("output_tokens", 0) * o
-            + u.get("cache_read_input_tokens", 0) * r + (write * 1.25 + hour * .75) * i) / 1e6
-
-
 def spend(dirs: list[str], paths: list[str], now: float) -> list[dict]:
     """One row per Claude Code transcript: its list-price cost in the last day (d), the rest
     of the week (w) and the week before (p), and where it worked: the worktree most of its
@@ -123,19 +113,12 @@ def spend(dirs: list[str], paths: list[str], now: float) -> list[dict]:
     # /old/wt/reader.
     whole = [(p, re.compile(rf"(?<![\w.+-]){re.escape(p)}(?![\w.+-])")) for p in paths]
     for d in dirs:
-        for f in [*Path(d, "projects").glob("*/*.jsonl"),
-                  *Path(d, "projects").glob("*/*/subagents/*.jsonl")]:
+        for f, _ in transcripts(d):
             if f.stat().st_mtime < now - 14 * DAY:
                 continue
             row, votes, links, cwd = {"d": 0.0, "w": 0.0, "p": 0.0}, Counter(), set(), ""
-            with f.open(errors="ignore") as lines:
-                for line in lines:
-                    if '"assistant"' not in line and '"pr-link"' not in line:
-                        continue
-                    try:
-                        r = json.loads(line)
-                    except ValueError:
-                        continue
+            with f.open("rb") as lines:
+                for r in records(lines, (b'"assistant"', b'"pr-link"')):
                     if r.get("type") == "pr-link":
                         links.add(f'{r.get("prRepository")}#{r.get("prNumber")}')
                     msg = r.get("message")
@@ -146,12 +129,10 @@ def spend(dirs: list[str], paths: list[str], now: float) -> list[dict]:
                         b.get("input") for b in msg.get("content") or []
                         if isinstance(b, dict) and b.get("type") == "tool_use")]))
                     votes.update([p for p, rx in whole if p in used and rx.search(used)][:1])
-                    usage, ago = msg.get("usage"), now - ts(r.get("timestamp"))
-                    call = msg.get("id") or r.get("requestId")
-                    if usage and call not in seen and ago < 14 * DAY:
-                        seen.add(call)
-                        row["d" if ago < DAY else "w" if ago < 7 * DAY else "p"] += cost(
-                            msg.get("model") or "", usage)
+                    c = call(r)
+                    if c and c[0] not in seen and (ago := now - c[1]) < 14 * DAY:
+                        seen.add(c[0])
+                        row["d" if ago < DAY else "w" if ago < 7 * DAY else "p"] += c[2]
             if any(row.values()):
                 rows.append({**row, "acct": d, "cwd": cwd,
                              "wt": votes.most_common(1)[0][0] if votes else None,
