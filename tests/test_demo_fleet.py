@@ -10,7 +10,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from openbus import pr_export, pull_requests, quick_read, scratch_sidecars
+from openbus import pull_requests, quick_read, scratch_sidecars
 from openbus.history import History
 from openbus.plan_usage import PlanUsage
 from scripts import demo_fleet as demo
@@ -32,7 +32,7 @@ def _everything() -> str:
                        demo.restore_snapshot(), demo.SCRATCH, demo.SCRATCH_WRITERS,
                        demo.SCRATCH_PUBLISHED, demo.SHOWCASE_SCRATCH, demo.PAGES, demo.DIGEST,
                        demo.side_by_side_runs(), demo.showcase_run(), demo.quick_read(),
-                       demo.pull_requests(pull_requests.STATES, pr_export.IMPACT),
+                       demo.pull_requests(pull_requests.STATES),
                        demo.PULL_DIFF, demo.PULL_TEST_DIFF, _website()])
 
 
