@@ -57,7 +57,7 @@ def test_only_known_people_reach_the_model():
                for n, (first, nodes) in enumerate((
                    (copilot, [copilot, stranger, member]), (member, [member, gone]),
                    (stranger, [member]), (gone, [gone])))]
-    assert [(t["id"], t["comments"]["nodes"]) for t in P.trusted_threads(threads)] == [
+    assert [(t["id"], t["comments"]["nodes"]) for t in P.known_threads(threads)] == [
         (0, [copilot, member]), (1, [member])]
     assert "authorAssociation" in P.THREADS_Q
 

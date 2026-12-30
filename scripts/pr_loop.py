@@ -28,7 +28,7 @@ from pathlib import Path
 from openbus.scratch_publish import finished, stamp
 
 COPILOT = "copilot-pull-request-reviewer"
-TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # GitHub's word on who a commenter is here
+KNOWN = {"OWNER", "MEMBER", "COLLABORATOR"}  # GitHub's word on who a commenter is here
 MARKER = "<!-- pr-loop -->"  # tags our own replies, so a rerun can tell them apart
 SIGNATURE = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 POLL = 30
@@ -66,12 +66,12 @@ def copilot_reviewed(reviews, head):
     return bool(mine) and ((mine[-1].get("commit") or {}).get("oid") == head)
 
 
-def trusted_threads(threads):
+def known_threads(threads):
     """The threads the reviewer or someone with a place in the repository started, with only
     such people's comments: on a public repository anyone can write one, and the model acts on
     what it reads. A stranger's is left for a person."""
     def known(c):
-        return (c.get("authorAssociation") in TRUSTED
+        return (c.get("authorAssociation") in KNOWN
                 or (c.get("author") or {}).get("login") == COPILOT)
     return [{**t, "comments": {"nodes": [c for c in t["comments"]["nodes"] if known(c)]}}
             for t in threads if all(map(known, t["start"]["nodes"]))]
@@ -374,7 +374,7 @@ def observe(repo, pr, st):
             "fork": d["isCrossRepository"], "checks": checks, "ci": ci_status(checks),
             "reviewed": copilot_reviewed(d["reviews"]["nodes"], head),
             "threads": pending_threads(
-                trusted_threads(d["reviewThreads"]["nodes"]), st["threads"])}
+                known_threads(d["reviewThreads"]["nodes"]), st["threads"])}
 
 
 def state_path(repo, pr):
