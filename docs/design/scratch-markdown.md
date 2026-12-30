@@ -14,12 +14,12 @@ as a rendered page, and a folder whose page is `index.md` works like one with an
 
 ## What "full-featured" means
 
-The bar is our internal docs site, built with MkDocs Material. Counting what its pages
+The bar is a typical MkDocs Material documentation site. Counting what its pages
 actually use, rather than what its configuration enables, gave the list: tables, fenced
-code in a dozen languages, Mermaid (flowcharts, sequence, state, Gantt and ER diagrams,
-over two hundred of them), task lists, `!!! note "Title"` admonitions and `???`
+code in a dozen languages, Mermaid (flowcharts, sequence, state, Gantt and ER diagrams),
+task lists, `!!! note "Title"` admonitions and `???`
 collapsible ones, raw HTML such as `<details>` with `markdown="1"` inside, and relative
-links to other `.md` files and images. A document dropped into scratch from that site
+links to other `.md` files and images. A document dropped into scratch from an MkDocs site
 should look the same as it does there.
 
 Agents, though, write GitHub-flavoured Markdown, whose callouts are `> [!NOTE]` rather
@@ -49,10 +49,10 @@ into a page anyway, and `!!!` and `markdown="1"` would need custom plugins that 
 MkDocs and drift from it. Highlighting would mean another bundle, and the gallery's
 descriptions and thumbnails would depend on scripts running.
 
-**The goldmark renderer an internal Go service already ships.** It exists and works, but
-it lives in a different service in a different language, renders GitHub-flavoured
-Markdown only (no highlighting, no admonitions) and drops raw HTML. Its one idea worth
-keeping was taken: rewrite Mermaid fences for a locally served mermaid.js.
+**A separate Go goldmark renderer.** It renders GitHub-flavoured
+Markdown only (no highlighting, no admonitions), adds a second language/service boundary,
+and drops raw HTML. Its one idea worth keeping was taken: rewrite Mermaid fences for a
+locally served mermaid.js.
 
 **Running MkDocs on each folder.** An exact match, but a whole-site build for one file,
 with a heavy dependency and a build step between an agent's write and the reload. Scratch

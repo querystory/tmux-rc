@@ -1,8 +1,7 @@
 """Minimal Gemini Flash-Lite client (Vertex, or AI Studio by key) for the classification pass.
 
-This is a deliberate reimplementation of the small slice of the main app's
-`backend.genai.llm` we need, so tmux-rc stays standalone (no FastAPI/SQLAlchemy/
-WorkOS pull-in). Vertex credentials come from Google ADC, with GOOGLE_CLOUD_PROJECT and an
+Kept minimal and standalone so tmux-rc carries no heavy framework dependencies beyond
+google-genai. Vertex credentials come from Google ADC, with GOOGLE_CLOUD_PROJECT and an
 optional region from the environment; without a project, GEMINI_API_KEY selects AI Studio.
 A configured Chat Completions or Messages endpoint replaces that route for classification,
 summaries and the digest; Live Mode keeps its own providers.
