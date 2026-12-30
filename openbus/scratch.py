@@ -622,7 +622,8 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], (i["updating"] or i["anew"]) and i["since"]
+    return (i["name"], i["inode"], (i["updating"] or i["anew"]) and i["since"],
+            i["found"][2])  # a pane named meanwhile is another claim: not this search's answer
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -710,8 +711,8 @@ def _save(i: dict, session: str) -> None:
     """Note in i's meta.json its writer `session` and the pane named, which it was found
     for: both or neither, and only over the ones read with it (a page taken on since)."""
     def pair(current: dict) -> dict | None:
-        if tuple(current.get(k) or None for k in ("agent_session", "agent_for_pane",
-                                                  "pane")) != i["found"]:
+        keys = ("agent_session", "agent_for_pane", "pane")
+        if tuple(str(current.get(k) or "").strip() or None for k in keys) != i["found"]:
             return None  # rewritten meanwhile: the next look reads it again
         return _generated(current, {"agent_session": session, "agent_for_pane": i["found"][2]}
                           if i["found"][2] else {"agent_session": session})
