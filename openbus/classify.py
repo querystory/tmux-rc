@@ -1788,12 +1788,12 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
-    working_prs = _working_prs(
-        result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)
-    if working_prs:
-        result["working_prs"] = working_prs
-    else:
-        result.pop("working_prs", None)
+    # The PRs a question asks about are grounded as the ones the session works on are.
+    said = "\n".join([*(prior or []), text])
+    for owner, field in ((result, "working_prs"), (result.get("question"), "prs")):
+        if isinstance(owner, dict) and (prs := _working_prs(owner.pop(field, None), repository,
+                                                            said, known)):
+            owner[field] = prs
     # An offer the reply buttons say again goes, only while the card still shows them.
     shown = result.get("question")
     if repeated and isinstance(shown, dict) and shown.get("options") == generated:
