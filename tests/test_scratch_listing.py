@@ -881,6 +881,10 @@ def test_a_session_running_in_another_pane_is_never_saved_as_the_writer(tmp_path
     pane_of = lambda e: where[e["session_id"]]  # noqa: E731
     assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] is None
     assert "agent_session" not in json.loads((folder / "meta.json").read_text())
+    where["coord"] = None  # running, in no pane found: not an ended writer either
+    scratch._missed.clear()
+    assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] is None
+    where["coord"] = "%1"
     roots.insert(0, {"session_id": "own", "harness": "claude"})
     scratch._missed.clear()
     assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] == "own"
@@ -900,3 +904,6 @@ def test_a_page_made_by_no_agent_is_never_credited_to_a_session_naming_it(tmp_pa
     items = _resolved(tmp_path, states, pane_of=lambda _e: "%1")[0]
     assert (items["digest"]["session_id"], items["digest"]["pane"]) == (None, None)
     assert (items["game"]["session_id"], items["game"]["pane"]) == ("w", "%1")
+    monkeypatch.setitem(scratch._found, scratch._key(scratch.read(tmp_path, tmp_path / "digest")),
+                        "coord")  # found before it said so
+    assert _resolved(tmp_path, states, pane_of=lambda _e: "%1")[0]["digest"]["session_id"] is None

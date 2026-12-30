@@ -633,8 +633,8 @@ def _due(todo: list[dict]) -> list[dict]:
     filled in. Searched once, then again only while young: an old miss's retry grepped weeks
     of transcripts for seconds, every _RETRY."""
     now = time.time()
-    for i in todo:
-        i["session_id"] = i["session_id"] or _found.get(_key(i))
+    for i in todo:  # never a page whose author is no agent: one found before it said so
+        i["session_id"] = i["session_id"] or (None if i["outside"] else _found.get(_key(i)))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and not i["outside"] and (
         (key := _key(i)) not in _missed
@@ -704,8 +704,10 @@ def _search(todo: list[dict], pane_of) -> None:
             if ask := [r["session_id"] for r in roots if r["session_id"] not in panes]:
                 if (live := agent_history.get_many(ask)) is None:  # can't tell: ask again later
                     return None
-                panes.update({s: "?" if live.get(s, {}).get("running_unknown")  # maybe elsewhere
-                              else pane_of(live[s]) if s in live else None for s in ask})
+                for sid in ask:  # "?": running, or maybe, where no pane of ours shows it
+                    e = live.get(sid) or {}
+                    panes[sid] = e and (pane_of(e) or "?" if e.get("running")
+                                        or e.get("running_unknown") else None)
             return next((r for r in roots if r.get("harness") != "codex"
                          and panes[r["session_id"]] == pane),
                         next((r for r in roots if not panes[r["session_id"]]), None))

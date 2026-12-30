@@ -584,8 +584,8 @@ def publish(d: dict, root: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         stamp(folder / "meta.json", {
             "title": title, "description": verdict.split(". ")[0],
-            "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds"),
-            "author": "tmux-rc digest"})  # no agent: no session naming it is its writer
+            "created": when.isoformat("T", "seconds"),
+            "author": "tmux-rc digest"})  # no agent, nor a pane, even run from an agent's
         picks = "".join(f'<input type="radio" name="view" id="{v}"{" checked" * (v == name)}>'
                         for v in views)
         (folder / "index.html").write_text(
