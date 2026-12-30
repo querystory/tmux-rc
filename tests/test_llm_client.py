@@ -36,9 +36,9 @@ def test_concurrent_first_calls_share_one_client(monkeypatch):
     assert {id(c) for c in got} == {id(built[0])}
 
 
-def test_project_picks_vertex_else_api_key(monkeypatch):
+def test_project_picks_vertex_else_api_key(monkeypatch, caplog):
     """Vertex whenever GOOGLE_CLOUD_PROJECT is set; otherwise GEMINI_API_KEY (AI Studio), with
-    the same timeout. Neither: the error names both."""
+    the same timeout. Neither: the error names both, logged as one line with no traceback."""
     monkeypatch.setattr(genai, "Client", lambda **kw: kw)
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     cases = [("example-project", {"vertexai": True, "project": "example-project"}),
@@ -56,7 +56,13 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
             assert llm.provider() == ("vertex" if project else "gemini-api")  # telemetry, hints
         monkeypatch.delenv("GEMINI_API_KEY")
         llm._build_client.cache_clear()
-        with pytest.raises(RuntimeError, match=r"GOOGLE_CLOUD_PROJECT.*GEMINI_API_KEY"):
+        with pytest.raises(llm.MissingKeyError,
+                           match=r"GOOGLE_CLOUD_PROJECT.*GEMINI_API_KEY") as err:
             llm._build_client()
+        monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0,
+                                              "reason": ""})  # its own brake, never shared
+        llm._handle_llm_error(err.value)
+        assert [r.exc_info for r in caplog.records] == [None]
+        assert not llm.backing_off()  # the watcher's retry budget settles each card
     finally:
         llm._build_client.cache_clear()
