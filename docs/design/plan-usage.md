@@ -243,7 +243,13 @@ One person often runs several Claude or Codex logins side by side, each with its
 Claude Code picks its config dir from `CLAUDE_CONFIG_DIR` (else `~/.claude`), Codex from
 `CODEX_HOME` (else `~/.codex`). So the daemon finds, for each Claude or Codex pane, the
 agent process under the pane and reads just those variables (plus `HOME`) from its
-`/proc/<pid>/environ`; every other variable is discarded unread. The agent process, not
+`/proc/<pid>/environ`; every other variable is discarded unread. The one exception decides
+whether a blocked card may clear on the meter's reset: the names that sign an agent in
+elsewhere (an API key, a token, a cloud backend, Claude's `apiKeyHelper`, a Codex `model_provider` or
+`*_base_url`), looked up in the
+environment and in the agent's settings files. Each is read only to decide, then dropped,
+never kept or sent: a variable counts unless its value means off (`0`, `false`), and a
+Codex `model_provider` unless it is `openai`. The agent process, not
 the pane's shell, because an inline `CLAUDE_CONFIG_DIR=… claude` sets it only there. The
 signed-in accounts tmux-rc lists ([agent accounts](agent-accounts.md)) are always included,
 so the strip works with no panes open; the daemon's own environment no longer adds one.

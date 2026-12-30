@@ -16,8 +16,10 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from contextlib import suppress
@@ -37,6 +39,18 @@ STALE_OK = 3 * CLAUDE_TTL
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+# Names that sign each agent in elsewhere than its config dir's login (a token, an API key,
+# another endpoint, a cloud backend, Claude's apiKeyHelper or Codex's model_provider
+# setting): that login's meter says nothing of the limit such a pane hits. Set to a
+# false-like value (OFF), a name is off.
+ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                        "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+                        "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
+             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "model_provider",
+                       "base_url"}}  # any *_base_url setting: openai_, chatgpt_
+OFF = {"", "0", "false", "no", "off"}
+SETTINGS_MAX = 1 << 20  # a settings file is a few KB; a bigger one is not one
+MANAGED = Path("/etc/claude-code")  # Claude's system-wide policy and its drop-ins
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
 GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
@@ -79,14 +93,88 @@ def _agent(pid: str, tool: str) -> str:
 def personal_agy(pid: str) -> bool:
     """Whether agy runs under this pane now on its personal login, not gcloud ADC: what a
     restart on the ADC launcher would replace (server.new_window)."""
-    agy = [p for p in _iter_agents(pid, "agy") if _foreground(p)]
-    return bool(agy) and not google_quota.adc("antigravity", _environ(agy[0], ("AGY_ADC_AUTH",)))
+    agy = _held(pid, "agy")
+    return bool(agy) and not google_quota.adc("antigravity", _environ(agy, ("AGY_ADC_AUTH",)))
 
 
 def _foreground(pid: str) -> bool:
     """Whether the process's group holds its terminal: not a job suspended behind another."""
     stat = tmux.proc_stat(pid)  # state ppid pgrp ... tpgid
     return len(stat) > 5 and stat[2] == stat[5]
+
+
+def _held(pid: str, tool: str) -> str | None:
+    """The tool's own process under the pane that holds its terminal: a client suspended
+    behind another shows no notice, and a shell the agent exited to has no account."""
+    tty = tmux.proc_stat(pid)[4:5]  # its controlling terminal: the pane's, not another
+    return next((p for p in _iter_agents(pid, tool)
+                 if _foreground(p) and tmux.proc_stat(p)[4:5] == tty), None)
+
+
+def _read(path: Path, parse) -> dict | None:
+    """The settings file parsed, {} if missing, or None if it cannot be known: unreadable,
+    malformed, over SETTINGS_MAX, or not a plain file. Opened without blocking, and checked
+    once open: reading a FIFO would stall every account's poll."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, SETTINGS_MAX + 1)
+        data = parse(raw.decode()) if len(raw) <= SETTINGS_MAX else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    finally:
+        os.close(fd)
+    return data if isinstance(data, dict) or data is None else {}
+
+
+def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
+    """Whether the agent signs in by a name in ELSEWHERE: set in its environment or its
+    settings. Claude's: managed, the user's (in its config dir) and the project's (under
+    its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
+    openai, or any *_base_url, in its config.toml or a project's (in its cwd or above),
+    any profile's included. A value is only compared with OFF, never kept. Settings that
+    cannot be known (passed at launch, a Codex profile, folder, remote server or cloud
+    task, unreadable), and an unknown cwd, are not known clear."""
+    pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
+    argv = tmux.proc_read(agent, "cmdline").split("\0")
+    try:
+        cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
+    except OSError:
+        return True
+    if tool == "codex":
+        if any(a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote", "--cloud",
+                                       "cloud", "--cd")
+               or a.startswith(("-c", "-p", "-C")) for a in argv):  # a profile: its own file
+            return True
+        # Its home's config, and a project's in the cwd or any folder above it.
+        for conf in map(partial(_read, parse=tomllib.loads), (
+                config / "config.toml", *(d / ".codex/config.toml" for d in (cwd, *cwd.parents)))):
+            profiles = conf and conf.get("profiles", {})
+            if not isinstance(profiles, dict):
+                return True
+            for t in (t for t in (conf, *profiles.values()) if isinstance(t, dict)):
+                other = t.get("model_provider", "openai") != "openai"
+                pairs += [("model_provider", "on" if other else ""),
+                          *(("base_url", v) for k, v in t.items() if k.endswith("_base_url"))]
+    else:
+        paths = [MANAGED / "managed-settings.json",
+                 *sorted((MANAGED / "managed-settings.d").glob("*.json")),
+                 config / "settings.json", cwd / ".claude/settings.json",
+                 cwd / ".claude/settings.local.json"]
+        if any(a.partition("=")[0] == "--settings" for a in argv):
+            return True
+        for s in map(partial(_read, parse=json.loads), paths):
+            if s is None:
+                return True
+            env = s.get("env") if isinstance(s.get("env"), dict) else {}
+            pairs += [*env.items(), ("apiKeyHelper", s.get("apiKeyHelper") or "")]
+    return any(k in ELSEWHERE[tool] and str(v).strip().lower() not in OFF for k, v in pairs)
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:
@@ -378,25 +466,53 @@ class PlanUsage:
         self.accounts: dict[tuple[str, str], dict] = {}
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
+        self._unsaved: set[tuple[str, str]] = set()  # fetched, but the write failed
+        # Odd while poll() fetches, publishes accounts and writes their samples: lifted()
+        # reads neither then, nor across a change, so neither a cleared error nor a fresh
+        # reading meets the samples it replaces, and readers never wait.
+        self._writes = 0
 
     def discover(self, panes: list[dict], birth) -> dict[tuple[str, str], dict]:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
         found: dict[tuple[str, str], dict] = {}
         listed = self.profiles()
+        # Once per pane: a pane id reborn mid-discovery must not read one process's env and
+        # record the next one's birth as the pane it was read from.
+        # So with its agent, named before its env is read: a client started in the same shell
+        # since, on another account, is then never taken for the one read (lifted).
+        tools = {p["pane_id"]: p.get("tool") for p in panes}
+        seen: dict[str, tuple] = {}  # pane id -> (birth, the agent's program, its process)
+        def born(pane_id: str) -> str | None:
+            if pane_id not in seen:
+                pid, tool = birth(pane_id), tools.get(pane_id)
+                seen[pane_id] = pid, tool, pid and tool and _held(pid, tool)
+            return seen[pane_id][0]
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
-            panes, birth, [d for t, d in listed if t == "claude"], fresh=True)
+            panes, born, [d for t, d in listed if t == "claude"], fresh=True)
         for tool, env, pane_id in sources:
             config = home(tool, env)
             if tool == "codex":  # a home that has logged nothing yet reads "no data yet"
                 ident = config.is_dir() and {"key": str(config)}
             else:
-                uuid = oauth_account(config, env).get("accountUuid")
-                ident = uuid and {"key": uuid}
+                meta = oauth_account(config, env)
+                ident = meta.get("accountUuid") and {"key": meta["accountUuid"]}
             if ident:
                 account = found.setdefault((tool, ident["key"]), {**ident, "homes": [],
-                                                                  "panes": []})
+                                                                  "panes": [], "sole": {}})
+                # One user in two organizations reads one meter here: lifted() trusts neither.
+                account.setdefault("orgs", set()).add(
+                    tool == "claude" and str(meta.get("organizationUuid")))  # any shape
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
+                # omp may rotate among its profile's logins, as cached: never surely one.
+                # Else surely this login if it was read from the agent holding the terminal:
+                # not another client's, nor an unreadable env (another user's) read as none,
+                # and signed in by that login, not by a name in ELSEWHERE.
+                agent = pane_id and tools.get(pane_id) != "omp" and seen[pane_id][2]
+                environ = (agent and tmux.proc_read(agent, "environ")) or ""
+                if environ and not _elsewhere(tool, agent, environ, config) and env == _environ(
+                        agent, ("HOME", ENV[tool])):
+                    account["sole"][pane_id] = seen[pane_id]
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
             found |= self.google.accounts(google_envs(panes, birth),
                                           [d for t, d in listed if t == "antigravity"])
@@ -411,6 +527,13 @@ class PlanUsage:
         return self.fetch(homes[-1], now)
 
     def poll(self, panes: list[dict], birth, now: float | None = None) -> None:
+        self._writes += 1  # odd from the first fetch: its readings are pending (lifted)
+        try:
+            self._poll(panes, birth, now)
+        finally:
+            self._writes += 1
+
+    def _poll(self, panes: list[dict], birth, now: float | None) -> None:
         now = time.time() if now is None else now
         accounts = self.discover(panes, birth)
         rows = []
@@ -440,7 +563,50 @@ class PlanUsage:
                      for s in samples]
         self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
         if rows and self.history:
+            # Until its samples land, an account's published verdict is newer than
+            # its stored readings, so lifted() must not read them.
+            written = {(r[0], r[1]) for r in rows}
+            self._unsaved |= written
             self.history.record_usage(rows)
+            self._unsaved -= written
+
+    def lifted(self, pane_id: str, birth: str | None, since: float, now: float) -> float | None:
+        """When the limit a pane has read as quota-blocked since `since` reset, or None
+        while its account's meter cannot show that. A pane's screen keeps its limit notice
+        until the agent next works, so the model reads it blocked long after the reset.
+        Lifted takes both: a window of the pane's one account read at 100% with its reset
+        after the notice and now past, and every window of that account under its limit
+        now, as the meter reads it. A pane that may be on several accounts (omp's)
+        cannot tell which, and stays blocked, as does one whose id was
+        reborn since discovery (`birth`), or whose agent holding the terminal is not still
+        the process discovered (another client in its shell may be on another account). Google
+        panes stay blocked: their meter groups models and projects, so a reset it shows
+        need not be the limit the pane hit. The notice's own
+        "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
+        So a limit the meter has no window for stays blocked unless one of its windows hit
+        and reset after the notice too."""
+        if (writes := self._writes) % 2:  # a meter write under way: next tick
+            return None
+        on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
+        if (len(on) != 1 or not self.history or not birth
+                or on[0][0] in self._unsaved or len(on[0][1].get("orgs", ())) > 1):
+            return None
+        born, program, agent = on[0][1].get("sole", {}).get(pane_id) or (None, None, None)
+        if born != birth or not agent:
+            return None
+        rows = self._readings(*on[0][0], on[0][1], now)
+        if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
+                           for *_, pct, resets in rows):
+            return None
+        at = self.history.limit_reset(*on[0][0], since, now)
+        return at if at and _held(birth, program) == agent and self._writes == writes else None
+
+    def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
+        """The latest reading, or none once a failed read leaves it older than STALE_OK:
+        older numbers would mislead."""
+        rows = self.history.latest_usage(tool, key) if self.history else []
+        stale = account["error"] and now - max((r[2] for r in rows), default=0) > STALE_OK
+        return [] if stale else rows
 
     def _used(self, tool: str, key: str, now: float, name: str) -> bool:
         """Whether this window's family read above 0% lately, under any window length: a
@@ -492,12 +658,10 @@ class PlanUsage:
         accounts = self.accounts  # one snapshot: poll() swaps it from a worker thread
         out = []
         for (tool, key), account in accounts.items():
-            # A failed read keeps showing the last reading while it is recent (STALE_OK),
-            # marked with its age; older numbers would mislead. No History: none to show.
-            rows = self.history.latest_usage(tool, key) if self.history else []
+            # A failed read keeps showing the last reading while it is recent (_readings),
+            # marked with its age. No History: none to show.
+            rows = self._readings(tool, key, account, now)
             newest = max((r[2] for r in rows), default=0)
-            if account["error"] and now - newest > STALE_OK:
-                rows = []
             error = None if rows else account["error"] or (
                 "no data yet" if self.history else "unavailable")  # not "no limits": unknown
             # Named by the UI, from the profile its dirs belong to (accounts.py).
