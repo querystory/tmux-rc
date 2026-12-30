@@ -2014,7 +2014,7 @@ def test_a_claude_question_the_user_answered_below_is_not_asked_again():
         {"tool": "claude", "activity": "waiting", "question": {"prompt": old}},
         {"tool": "claude", "activity": "idle", "headline": "Built the simpler A"})
     result = classify(_pane("claude"), screen, read)
-    assert len(calls) == 2 and old not in calls[1] and "Built the simpler A" in calls[1]
+    assert len(calls) == 2 and "[Completed question" in calls[1] and "simpler A." in calls[1]
     assert "question" not in result and result["activity"] == "idle"
     read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
     assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask

@@ -567,24 +567,22 @@ def _ask_view(text: str) -> str:
     return message + visible.removeprefix("\n")
 
 
-def _after_reply(question, view: str) -> str | None:
-    """The screen from the user's own turn (a typed ❯ row at the margin, where Claude's own
-    output is indented) below a Claude text question and above its input box: the user
-    answered it there, so only what follows is current. With no input box a dialog holds
-    the screen, and its ❯ row is a cursor, not a turn."""
+def _answered_question(question, view: str) -> re.Match | None:
+    """A Claude text question with the user's own turn (a typed ❯ row at the margin, where
+    Claude's output is indented) below it, above the input box: answered there. With no
+    input box a dialog holds the screen, and its ❯ row is a cursor, not a turn."""
     prompt = _question_prompt(question)
     text = prompt and question.get("answer_style", "text") == "text"
     found = text and _last_occurrence(prompt, view)
     *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
     rows = _USER_ROW_RE.finditer(view, found.end(), box.start()) if found and box else ()
-    reply = next((m.start() for m in rows if view[m.start()] in PROMPT_GLYPHS), None)
-    return None if reply is None else view[reply:]
+    return found if any(view[m.start()] in PROMPT_GLYPHS for m in rows) else None
 
 
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
     visible = _ask_view(text) if tool == "claude" else _visible(text)
     prompt = _question_prompt(question)
-    if prompt is None or (tool == "claude" and _after_reply(question, visible)):
+    if prompt is None or (tool == "claude" and _answered_question(question, visible)):
         return False
     if tool == "omp":
         state = (omp := _omp_title(pane)) and omp["state"]
@@ -667,10 +665,8 @@ def _ground_visible_fields(
                                if asked and _last_occurrence(asked, m[0]))]
     elif bad_question and result.get("tool") == "shell":
         receipt, kind = _answered_prompt(result["question"], visible), "prompt"
-    elif bad_question and result.get("tool") == "claude" and (
-            later := _after_reply(result["question"], _ask_view(text))):
-        box = _EMPTY_INPUT_RE.search(later)  # re-read only what followed the user's answer
-        evidence = later[:box.end()] if box else later
+    elif bad_question and result.get("tool") == "claude":
+        receipt, kind = _answered_question(result["question"], visible), "question"
     if receipt:
         evidence = (
             f"[Completed {kind} — question and chosen answer explain the resumed task;\n"
