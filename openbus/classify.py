@@ -687,6 +687,9 @@ def _ground_visible_fields(
     if retry and receipt and kind == "prompt":
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
+    if retry and receipt and kind == "question" and isinstance(retry.get("offers"), list):
+        # The answered question's own replies ("Build B") are no offer any more.
+        retry["offers"] = [o for o in retry["offers"] if str(o) not in receipt[0]]
     if bad_action:
         # Only the viewport re-read vouches for a link: the first read also saw history.
         # Links survive a failed re-read, which the watcher publishes on the kept card.

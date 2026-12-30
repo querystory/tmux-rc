@@ -2012,10 +2012,11 @@ def test_a_claude_question_the_user_answered_below_is_not_asked_again():
               "\n────\n⟪/dim⟫❯ ⟪placeholder⟫restart it⟪/placeholder⟫⟪dim⟫\n────\n  ⏵⏵ auto mode on")
     read, calls = _reads(
         {"tool": "claude", "activity": "waiting", "question": {"prompt": old}},
-        {"tool": "claude", "activity": "idle", "headline": "Built the simpler A"})
+        {"tool": "claude", "activity": "idle", "headline": "Built the simpler A",
+         "offers": ["Build B"]})
     result = classify(_pane("claude"), screen, read)
     assert len(calls) == 2 and "[Completed question" in calls[1] and "simpler A." in calls[1]
-    assert "question" not in result and result["activity"] == "idle"
+    assert "question" not in result and "offers" not in result and result["activity"] == "idle"
     read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
     assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask
     # A draft the user is typing into the input box is no answer yet, nor is an example
