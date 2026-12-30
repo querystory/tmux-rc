@@ -55,10 +55,11 @@ alongside the snooze and checkpoint preload. The read only reads, so a database 
 or full to write still answers it; if even that fails, the next write tries again with a
 fresh pane listing, and the log starts then. A showing still up carries on with its
 start; one whose pane is gone (absent from the full pane listing, or on a tmux server
-that no longer exists, as after a reboot) ends, as an event like any other, when pane
-history last saw the pane, the nearest known time to when it went. Counting the downtime as waiting would make every
-overnight reboot look like hours of neglect. On shutdown the events not yet written are
-written; showings still up stay open for the next run.
+that no longer exists, as after a reboot, even before a new one starts) ends, as an event
+like any other, when pane history last saw the pane, the nearest known time to when it
+went. Counting the downtime as waiting would make every overnight reboot look like hours
+of neglect. On shutdown the events not yet written are written; showings still up stay
+open for the next run.
 
 A daemon watching a single pane (`TMUXRC_TARGET`, a development mode) keeps no ask log:
 its view cannot tell a closed pane from one it stopped watching, and a label it follows

@@ -581,15 +581,16 @@ class History:
         gone), `at` when pane history last saw the pane, else when it was asked: as near to
         when it went as is known. Only reads, so a database too busy or full to write still
         answers."""
-        seen = ("SELECT max(?2, coalesce(max(i.last_seen), ?2)) FROM snapshot_intervals i "
-                "JOIN inventory_payloads p ON p.id=i.payload_id WHERE i.last_seen >= ?2 "
-                "AND instr(p.panes, '\"' || ?1 || '\"')")
+        seen = ("SELECT max(:asked, coalesce(max(i.last_seen), :asked)) FROM snapshot_intervals i "
+                "JOIN inventory_payloads p ON p.id=i.payload_id WHERE i.last_seen >= :asked "
+                "AND instr(p.panes, '\"' || :uid || '\"')")
         with self.connect() as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='asks'").fetchone():
                 return {}, []  # never created: nothing was left
             rows = db.execute("SELECT uid, server, ask_id, asked FROM asks "
                               "WHERE ended IS NULL").fetchall()
-            gone = [{"uid": u, "asked": t, "at": db.execute(seen, (u, t)).fetchone()[0]}
+            gone = [{"uid": u, "asked": t,
+                     "at": db.execute(seen, {"uid": u, "asked": t}).fetchone()[0]}
                     for u, srv, _, t in rows
                     if (srv == server and u not in alive)
                     or (srv != server and not alive_server(srv))]
