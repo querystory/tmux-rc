@@ -884,3 +884,16 @@ def test_a_session_running_in_another_pane_is_never_saved_as_the_writer(tmp_path
     roots.insert(0, {"session_id": "own", "harness": "claude"})
     scratch._missed.clear()
     assert _resolved(tmp_path, states, pane_of=pane_of)[0]["help"]["session_id"] == "own"
+
+
+def test_a_page_written_outside_tmux_is_never_credited_to_a_session_naming_it(tmp_path,
+                                                                             monkeypatch):
+    # A timer's script writes its pages with an empty $TMUX_PANE: every transcript naming
+    # them only talked of them, a saved one too.
+    monkeypatch.setattr(agent_history, "writers", lambda *_, **__: pytest.fail("no search"))
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        s: {"session_id": s, "running": {"pid": 1}} for s in ids})
+    _folder(tmp_path, "digest", time.time(), {"pane": "", "agent_session": "coord"})
+    states = [{"pane_id": "%1", "tool": "claude", "session": "s"}]
+    item = _resolved(tmp_path, states, pane_of=lambda _e: "%1")[0]["digest"]
+    assert (item["session_id"], item["pane"]) == (None, None)

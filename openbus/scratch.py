@@ -146,7 +146,8 @@ def export(folder: Path, out: Path, web: Path) -> None:
 
 
 def _meta(folder: Path) -> dict | None:
-    """meta.json's string fields: {} for none, None for one malformed (perhaps half-written)."""
+    """meta.json's string fields, an empty one left out but for "pane" (written outside tmux,
+    where $TMUX_PANE is empty): {} for none, None for one malformed (perhaps half-written)."""
     path = folder / "meta.json"
     try:
         meta = json.loads(path.read_text()) if inside(path, folder) else {}
@@ -157,7 +158,7 @@ def _meta(folder: Path) -> dict | None:
     if not isinstance(meta, dict):
         return None
     return {k: v.strip().encode(errors="replace").decode()  # a lone surrogate: no JSON reply
-            for k, v in meta.items() if isinstance(v, str) and v.strip()}
+            for k, v in meta.items() if isinstance(v, str) and (v.strip() or k == "pane")}
 
 
 def _when(stamp: str | None) -> float | None:
@@ -271,17 +272,19 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     named = (folder / "meta.json").stat().st_mtime if meta else created
     # Another pane named since its writer was found (agent_for_pane): another session took
     # the page on, and is searched for afresh, from that claim.
-    anew = meta.get("agent_for_pane") not in (None, meta.get("pane")) and "pane" in meta
+    pane = meta.get("pane") or None
+    anew = meta.get("agent_for_pane") not in (None, pane) and bool(pane)
+    # Written by no agent in tmux (a timer's script): any session naming it only talked of it.
+    outside = meta.get("pane") == ""
     return {"name": folder.name, "title": title or folder.name,
-            "description": meta.get("description", ""), "pane": meta.get("pane"),
+            "description": meta.get("description", ""), "pane": pane,
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
             # an update's writer is its reviser, searched for from its mark, never the author
-            "session_id": None if updating or anew else meta.get("agent_session"),
+            "session_id": None if updating or anew or outside else meta.get("agent_session"),
             # its writer and the pane that was found for, as saved, and the pane named now
-            "found": (meta.get("agent_session"), meta.get("agent_for_pane"),
-                      meta.get("pane")),
-            "anew": anew,
+            "found": (meta.get("agent_session"), meta.get("agent_for_pane"), pane),
+            "anew": anew, "outside": outside,
             "folder": folder,
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
@@ -634,7 +637,7 @@ def _due(todo: list[dict]) -> list[dict]:
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
-    return [i for i in todo if not i["session_id"] and (
+    return [i for i in todo if not i["session_id"] and not i["outside"] and (
         (key := _key(i)) not in _missed
         or (now - _missed[key] > _RETRY and now - max(i["since"], i["named"]) < _FRESH))]
 
@@ -1013,7 +1016,8 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 @functools.lru_cache(maxsize=4096)
 def _claims(folder: str, _mtime: int) -> dict:
     meta = _meta(Path(folder)) or {}
-    return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
+    return {"name": Path(folder).name, "pane": meta.get("pane") or None,
+            "server": meta.get("server"),
             "created": _when(meta.get("created"))}
 
 

@@ -292,7 +292,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   started (a session given a page takes it on), never one running in another pane, which
   only talked of it (the page's own may not be indexed yet: searched again later); and
   writes the answer into `meta.json` as `"agent_session"`, with that pane as
-  `"agent_for_pane"`, both marked generated, so it is searched for once per claim. A
+  `"agent_for_pane"`, both marked generated, so it is searched for once per claim. An
+  empty `"pane"` (a script run outside tmux, such as the digest) has no agent writer: no
+  session that names the page is credited with it. A
   session that takes a page on names its own pane there: another pane than the author was
   found for, the page is that session's, searched for from when `meta.json` named it (a
   coordinator handing a page to a new session kept sending its feedback to the first). The
