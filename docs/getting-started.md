@@ -56,6 +56,8 @@ Without `gh` signed in, work on GitHub pull requests loses only what GitHub itse
 
 - A pane's **Links** show a pull request as `#123` with its repository, not its title. One
   that merged or closed stays listed, since nothing says it is finished.
+- The **Pull requests** page lists what your panes brought by number, all Waiting, with no reviews
+  or CI, unless you gave it an export to read (`TMUXRC_PR_EXPORT`). Signed in, it needs no setup.
 - In **Old sessions**, a session with pull requests gets no Done or Loose end verdict. Under
   **Idle** its row says "Can't tell: no state from GitHub yet for 1 pull request." instead of
   guessing, as the **Session report** does. One you stop then keeps no verdict, even after

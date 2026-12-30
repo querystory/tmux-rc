@@ -111,7 +111,7 @@ from . import (  # noqa: E402
     mentions,
     merge_nudge,
     plan_usage,
-    pr_export,
+    pr_github,
     pull_requests,
     push,
     quick_read,
@@ -690,7 +690,7 @@ async def lifespan(app: FastAPI):
     app.state.watcher.quota_lifted = app.state.usage.lifted
     app.state.worktrees = Worktrees()
     app.state.pr_board = pull_requests.Board(
-        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
+        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_github.source())
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
@@ -1143,14 +1143,18 @@ def _adc_launcher(command: str) -> bool:
     return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
+def _nudge() -> None:
+    get_prs()  # maybe nobody looked since: this starts a look, and what it finds is weighed
+    app.state.pr_board.settle()
+    app.state.nudge.check(get_prs())
+
+
 async def _nudging() -> None:
     """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
     while True:
-        await asyncio.sleep(merge_nudge.EVERY)
-        if not app.state.pr_board.export.source:  # no export: no PR is ever Ready
-            continue
+        await asyncio.sleep(app.state.pr_board.export.nudge)
         try:
-            await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
+            await asyncio.to_thread(_nudge)
         except Exception:
             logger.warning("merge nudge failed", exc_info=True)
 

@@ -47,6 +47,8 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
 @pytest.mark.parametrize(("pr", "git", "state", "why"), [
     (row(draft=True), clone(), "wait", "draft"),
     (row(), clone(conflicts=True), "fix", "conflicts with main"),
+    (row(conflicts=True), clone(), "fix", "conflicts with main"),  # GitHub has a newer base
+    (row(stacked=True), clone(), "wait", "goes into main, which merges first"),
     (row(threads=3), clone(), "fix", "3 unresolved threads"),
     (row(reviews=[review("CHANGES_REQUESTED")]), clone(), "fix", "changes requested by ana"),
     (row(reviews=[review("CHANGES_REQUESTED")], asked=["ana"]), clone(), "wait", "review by ana"),
@@ -103,6 +105,8 @@ def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
     assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
     assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
     assert facts(row(), clone(wrote_at=None, own=None))["review"]["qs"]["behind"] is None
+    alone = facts(row(reviews=[], tip="c9", ci="passed"), None)  # the head CI passed on
+    assert (alone["head"], *status(alone)) == ("c9", "call", "CI passed, no review")
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
@@ -421,17 +425,13 @@ def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(wor
     assert list(world.look()) == [5]  # the export's own open one stays
 
 
-def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, monkeypatch):
+def test_an_export_that_is_gone_keeps_the_last(world):
     world.pane(1)
     world.look()
     (world.folder / "activity.csv").unlink()
     (world.folder / "github_prs.csv").unlink()
     assert world.look()[1]["title"] == "Bed 1"
     assert world.client.get("/api/prs").json()["failed"] == "the export can't be read"
-    monkeypatch.setenv("TMUXRC_PR_EXPORT", "")
-    world.start()
-    assert world.look()[1]["title"] == f"{REPO}#1"
-    assert world.client.get("/api/prs").json()["configured"] is False
 
 
 def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkeypatch):
@@ -530,9 +530,6 @@ def test_no_state_is_shown_before_the_clones_are_known(world):
 def test_a_pr_whose_clone_cannot_be_fetched_says_so(world):
     world.pane(1)
     assert world.look()[1]["stale"] == 0  # its remote is out of reach here, and always was
-    source, world.board.export.source = world.board.export.source, ""  # then git isn't asked
-    assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
-    world.board.export.source = source
     world.board.clones._went.clear()
     assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
 

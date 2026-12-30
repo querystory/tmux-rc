@@ -607,7 +607,7 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
         "moved": len(PULL_SHOTS.get(n, ())) if repo == "shop-web" else None,
     } for n, repo, title, state, why, hours, pane, size in PULLS
         if not of or (f"example-org/{repo}", n) in of], "states": states,
-        "read_at": NOW - 240, "complete": True, "failed": "", "configured": True}
+        "read_at": NOW - 240, "complete": True, "failed": ""}
 
 
 def pull_shot(side: str, name: str, width: int) -> bytes:

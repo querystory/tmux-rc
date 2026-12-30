@@ -105,10 +105,11 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   const merge = (p) => `merge ${p.url}`;
   // With anything outstanding (pr-entry's list, drawn above the button) Merge becomes Merge anyway,
-  // which says what the user saw and overrides, so its session doesn't stop on it; not where GitHub can't merge as is.
-  const anyway = (p) => !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
+  // which says what the user saw and overrides, so its session doesn't stop on it; not where GitHub can't merge as is,
+  // nor while GitHub and the clone are on two heads, as what it lists may be of the other.
+  const anyway = (p) => !p.pushed && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
   const override = (p) => `${merge(p)} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
-  const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
+  const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : p.people.length ? ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`] : null; // with no review yet, its move is Merge anyway
   // Not while the user holds it: nothing asks to merge a held PR until it is released.
   const anywayButton = (p) => anyway(p) && !p.held ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
   const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anywayButton(p)}`;
@@ -201,10 +202,9 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   function tick() { // apart from the markup, so a minute passing redraws no line
     const now = Date.now() / 1000;
     for (const [url, node] of nodes) text(node.querySelector(".pr-wait"), node._pr.since ? span(now - node._pr.since) : "");
-    $(".pr-fresh").classList.toggle("late", failed || !!data?.failed || data?.configured === false);
+    $(".pr-fresh").classList.toggle("late", failed || !!data?.failed);
     text($(".pr-fresh"), failed ? "The daemon didn't answer. Trying again…" : !data?.complete ? "Reading the pull requests from your panes…"
-      : !data.configured ? "States and sizes need an export of your pull requests: set TMUXRC_PR_EXPORT (docs/design/pull-requests.md)."
-        : `${data.failed ? `Not refreshed: ${data.failed}. ` : ""}${data.read_at ? `As of ${span(now - data.read_at)} ago` : ""}`);
+      : `${data.failed ? `${data.read_at ? "Not refreshed: " : ""}${data.failed}. ` : ""}${data.read_at ? `As of ${span(now - data.read_at)} ago` : ""}`);
     text($(".pr-behind"), stale(data?.prs || []));
   }
   function render() {
