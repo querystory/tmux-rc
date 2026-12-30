@@ -96,6 +96,10 @@ def _valid_subscription(subscription) -> bool:
     )
 
 
+def _apple(subscription: dict) -> bool:
+    return urlparse(subscription["endpoint"]).hostname == "web.push.apple.com"
+
+
 def _declarative(payload: dict, subscription: dict) -> dict:
     """The payload as Declarative Web Push for an Apple relay's device whose app origin is known.
     An iOS home-screen app often never runs the worker's notificationclick for a tap (WebKit bug
@@ -105,8 +109,7 @@ def _declarative(payload: dict, subscription: dict) -> dict:
     shows no actions, so answering from the notification loses nothing there. A chat tap stays
     the worker's: a navigation would reload away the chat that lives in the open page."""
     origin = subscription.get("origin")
-    apple = urlparse(subscription["endpoint"]).hostname == "web.push.apple.com"
-    if not origin or not apple or payload.get("chat"):
+    if not origin or not _apple(subscription) or payload.get("chat"):
         return payload
     return {"web_push": 8030, "notification": {
         "title": payload["title"], "body": payload["body"], "tag": payload["tag"],
@@ -329,6 +332,11 @@ class PushSender:
                             payload.get("tag"), payload.get("title"))
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
+        # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
+        # buttons, and iOS shows every push as a new banner, so an Apple device keeps the
+        # first alert's wording (best effort: one whose relay refused it misses the update).
+        if payload.get("silent") and _apple(subscription):
+            return False
         try:
             # pywebpush mutates this dict with endpoint-specific aud/exp claims,
             # so every endpoint receives the independent copy returned by the store.
@@ -379,6 +387,18 @@ def _same_ask(held: tuple, same: tuple, same_screen: bool) -> bool:
     return held[:4] == same[:4] and (same_screen or held[4] == same[4])
 
 
+def _ask(question: dict):
+    """The restatement, or None when it only repeats the prompt (its spacing tidied, as the
+    classifier tidies an ask's): the model drops and restores such an ask between reads,
+    so it would make each read a new ask. A menu approval's ask is what verifies it
+    (PushManager.evaluate): it always counts."""
+    ask = question.get("ask")
+    if str(ask).split() != str(question.get("prompt")).split() or (
+            question.get("answer_style") == "menu" and is_approval(question)):
+        return ask
+    return None
+
+
 def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
     question = pane.get("question") if isinstance(pane.get("question"), dict) else None
     value = {
@@ -397,8 +417,9 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # Likewise "Do 1 now?" over a different row 1: the body shows the rows it names.
         "items": question.get("items") if question else None,
         "subject": question.get("subject") if question else None,
-        # The body is the restatement: one that arrives late (a retried call) re-notifies.
-        "ask": question.get("ask") if question else None,
+        # The body is the restatement: one that arrives late (a retried call) re-notifies,
+        # unless it only repeats the prompt (_ask).
+        "ask": _ask(question or {}),
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
     # other question's digest moves.
@@ -854,7 +875,7 @@ class PushManager:
         items = (question or {}).get("items") or []
         # str(): raw model fields are unvalidated, and one bad headline must not stall
         # every pane's notifications.
-        lines = [(question or {}).get("ask") or (question or {}).get(
+        lines = [_ask(question or {}) or (question or {}).get(
             "prompt") or pane.get("headline") or "Needs your attention", *items]
         if (subject := (question or {}).get("subject")) and (
                 len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
