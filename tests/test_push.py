@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import os
 import queue
@@ -7,6 +8,7 @@ import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from py_vapid import Vapid
@@ -1317,6 +1319,62 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
     assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
+
+
+def showing_one_agent(rig, turn="s.jsonl:t1"):
+    """Pane %1 and a viewer pane (`scientists attach`), %2, showing its agent."""
+    rig.watcher.births["%2"] = "456"
+    return [{**waiting(held()), "turn": turn},
+            {**waiting(held()), "pane_id": "%2", "birth": "456", "turn": turn}]
+
+
+def test_two_panes_showing_one_agent_notify_once(rig):
+    """The viewer reads the agent's own transcript's turn: the one question buzzes once,
+    whichever pane settles first, and not again as the agent writes on under it."""
+    rig.settle(*showing_one_agent(rig), scans=3)
+    rig.settle(*showing_one_agent(rig, "s.jsonl:t2"), scans=3)
+    assert len(rig.payloads) == 1
+
+
+def test_a_viewer_that_reads_the_buttons_the_other_missed_still_offers_them(rig):
+    plain, menu = showing_one_agent(rig)
+    rig.settle({**plain, "question": None}, menu, scans=3)
+    assert [bool(p.get("nonce")) for p in rig.payloads] == [False, True]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["saved", "save failed"])
+@pytest.mark.parametrize("snoozed", ["%1", "%2"])
+def test_a_snooze_on_either_pane_showing_one_agent_alerts_once_as_it_ends(rig, snoozed, fails,
+                                                                          monkeypatch):
+    both = showing_one_agent(rig)
+    rig.settle(*both, scans=3)
+    key = f"{snoozed}:{rig.watcher.births[snoozed]}"
+    with monkeypatch.context() as m, pytest.raises(OSError) if fails else contextlib.nullcontext():
+        if fails:  # the snooze's save fails: memory still forgets, and keep() saves it later
+            m.setattr(push.os, "replace", MagicMock(side_effect=OSError("full")))
+        rig.service.forget_turn(snoozed, rig.watcher.births[snoozed])
+    rig.service.store.keep({f"{p}:{rig.watcher.births[p]}" for p in ("%1", "%2")})
+    assert key not in json.loads(rig.service.store.path.read_text())["turns"]
+    # the other stays quiet meanwhile
+    rig.settle(*(s for s in both if s["pane_id"] != snoozed), scans=3)
+    assert len(rig.payloads) == 1
+    rig.settle(*both, scans=3)
+    assert [p["tag"] for p in rig.payloads] == ["block:%1", f"block:{snoozed}"]
+
+
+def test_a_snooze_after_a_silent_refresh_still_alerts_as_it_ends(rig):
+    for ask in ("Run it?", "Shall I run it?"):
+        rig.settle(waiting(held(ask=ask)), turn="s.jsonl:t1", scans=3)
+    rig.service.forget_turn("%1", rig.watcher.births["%1"])
+    rig.settle(scans=3)
+    assert [p["silent"] for p in rig.payloads] == [False, True, False]
+
+
+def test_two_panes_drawing_one_screen_each_notify(rig):
+    """With no transcript a turn is a hash of the screen: two agents can stop on the very
+    same one, and each needs its own answer."""
+    rig.settle(*showing_one_agent(rig, "abc123"), scans=3)
+    assert len(rig.payloads) == 2
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):

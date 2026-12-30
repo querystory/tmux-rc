@@ -15,10 +15,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import replace
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -361,6 +363,30 @@ def _clear_codex_rollouts() -> None:
 _codex_rollout.cache_clear = _clear_codex_rollouts
 
 
+def _shown(pane: Pane) -> Pane:
+    """The pane whose agent `pane` shows. Itself, unless it runs a tmux client attached to
+    this server (a viewer, as `scientists attach` is): then the pane that client shows,
+    whose agent's transcript is the one on screen. Without this a viewer's turn falls back
+    to the screen, which a nested status bar's clock changes every minute. An agent's own
+    pane is never a viewer, whatever client a command it runs has open."""
+    if not pane.pid or _host_tool(pane):
+        return pane
+    clients = [p for p in tmux.processes(pane.pid)
+               if tmux.proc_read(p, "comm").strip() == "tmux: client"]
+    if not clients:
+        return pane
+    try:
+        shows = {client: rest for client, *rest in (row.split("\t") for row in tmux.run(
+            "list-clients", "-F", "#{client_pid}\t#{pane_pid}\t#{pane_title}\t"
+            "#{pane_current_command}").split("\n"))}
+    except (OSError, ValueError, subprocess.SubprocessError):  # tmux gone or slow: no viewer
+        return pane
+    if len(shown := next((shows[c] for c in clients if c in shows), ())) != 3:
+        return pane
+    pid, title, command = shown  # what codex_session tells Codex and its thread by
+    return replace(pane, pid=pid, current_command=command, title=title)
+
+
 @lru_cache(maxsize=16)
 def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]:
     """Codex's thread names and status line items under `home`, read again only when
@@ -387,7 +413,7 @@ def codex_session(pane: Pane, text: str) -> tuple[Path, str] | None:
 
 
 def _codex_file(pane: Pane, text: str) -> Path | None:
-    if not (found := codex_session(pane, text)):
+    if not (found := codex_session(_shown(pane), text)):
         return None
     return _codex_rollout(*found)
 
@@ -407,7 +433,8 @@ def _text(blocks) -> str | None:
 def claude_session(pane: Pane) -> dict | None:
     """The registration of the one Claude running under the pane (sessions/<pid>.json:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
-    path, None until written, as `transcript`; or None."""
+    path, None until written, as `transcript`; or None. Never a viewer's shown agent
+    (_shown): Stop acts on the process this names, which is another pane's."""
     if not pane.pid:
         return None
     try:
@@ -431,7 +458,7 @@ def claude_session(pane: Pane) -> dict | None:
 
 
 def _claude_file(pane: Pane) -> Path | None:
-    return (reg := claude_session(pane)) and reg["transcript"]
+    return (reg := claude_session(_shown(pane))) and reg["transcript"]
 
 
 def said_at(path: Path) -> float | None:
