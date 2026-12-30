@@ -576,14 +576,14 @@ def _ask_view(text: str) -> str:
 def _answered_question(question, view: str) -> tuple[re.Match, int] | None:
     """A Claude text question with the user's own turn (a typed ❯ row at the margin, where
     Claude's output is indented and its notices take ›) below it, above the input box:
-    answered there: the question's match and where that turn starts. With no input box a
+    answered there: the question's match and where the latest such turn starts. With no input box a
     dialog holds the screen, and its ❯ row is a cursor, not a turn."""
     prompt = _question_prompt(question)
     text = prompt and question.get("answer_style", "text") == "text"
     found = text and _last_occurrence(prompt, view)
     *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
     rows = _USER_ROW_RE.finditer(view, found.end(), box.start()) if found and box else ()
-    reply = next((m.start() for m in rows if view[m.start()] == "❯"), None)
+    reply = max((m.start() for m in rows if view[m.start()] == "❯"), default=None)
     return None if reply is None else (found, reply)
 
 
@@ -673,14 +673,18 @@ def _ground_visible_fields(
                                if asked and _last_occurrence(asked, m[0]))]
     elif bad_question and result.get("tool") == "shell":
         receipt, kind = _answered_prompt(result["question"], visible), "prompt"
-    elif bad_question and result.get("tool") == "claude":
-        answered = _answered_question(result["question"], visible)
-        receipt, kind = answered and answered[0], "question"
+    elif bad_question and result.get("tool") == "claude" and (
+            answered := _answered_question(result["question"], view := _ask_view(text))):
+        # Completed through the user's latest turn; current work is what followed it.
+        receipt, kind, cut = answered[0], "question", (view.find("\n", answered[1]) + 1) or None
+        done, rest = view[receipt.start():cut], view[cut:] if cut else ""
     if receipt:
+        if kind != "question":
+            done, rest = receipt[0], visible[receipt.end():]
         evidence = (
             f"[Completed {kind} — question and chosen answer explain the resumed task;\n"
             "use them for the headline's goal, NEVER as a current input request]\n"
-            f"{receipt[0]}\n[Current visible work]\n{visible[receipt.end():]}"
+            f"{done}\n[Current visible work]\n{rest}"
         )
     if bad_action and bad_session and identity_chrome:
         evidence = f"{evidence}\n\n{identity_chrome}"
@@ -697,11 +701,10 @@ def _ground_visible_fields(
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
     if retry and receipt and kind == "question" and isinstance(retry.get("offers"), list):
-        # Only the agent's words after the user's answer offer replies now ("Build B" was the
-        # old ask's), above the input box and its draft; screen_offers still vets them whole.
-        after = visible[answered[1]:].partition("\n")[2]
-        *_, box = [None, *_INPUT_BOX_RE.finditer(after)]
-        after = after[:box.start()] if box else after
+        # Only the agent's words after the user's latest turn offer replies now ("Build B" was
+        # the old ask's), above the input box and its draft; screen_offers still vets them whole.
+        *_, box = [None, *_INPUT_BOX_RE.finditer(rest)]
+        after = rest[:box.start()] if box else rest
         retry["offers"] = [o for o in retry["offers"] if screen_offers([o], after)]
     if bad_action:
         # Only the viewport re-read vouches for a link: the first read also saw history.

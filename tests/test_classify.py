@@ -2015,7 +2015,8 @@ def test_a_claude_question_the_user_answered_below_is_not_asked_again():
         {"tool": "claude", "activity": "idle", "headline": "Built the simpler A",
          "offers": ["Build B", "go with A", "ship it"]})
     result = classify(_pane("claude"), screen, read)
-    assert len(calls) == 2 and "[Completed question" in calls[1] and "simpler A." in calls[1]
+    done, _, now = calls[1].partition("[Current visible work]")
+    assert "[Completed question" in done and "go with A" in done and "simpler A." in now
     assert "question" not in result and result["offers"] == ["ship it"]  # the new turn's only
     read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
     assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask
