@@ -1081,7 +1081,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   #app .fab[aria-label]::after { content: attr(aria-label); max-width: 9em; overflow: hidden; white-space: nowrap; transition: max-width .2s, margin .2s; }
   #app .fab.folded { gap: 0; }
   #app .fab.folded::after { max-width: 0; }
-  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, .app-header:has(> #find[hidden])) #new-window { display: none; }
+  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, #app.on-landing) #new-window { display: none; }
   :is(#sessions, #landing:has(.fab)) { padding-bottom: calc(var(--bar-room) + 68px); } /* the last row scrolls clear of it */
 }
 
