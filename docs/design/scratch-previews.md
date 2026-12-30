@@ -29,8 +29,8 @@ what someone meant to show, and the folder (not a file) is the unit that has a t
 an author. Who made it is the part that turns a list into something navigable, so each
 folder says it in a `meta.json` (the pane, which tmux-rc already knows everything else
 about), and the transcripts are a fallback for folders from before that, or whose pane
-has closed. That search is a single `grep` over the transcripts active when the folder
-appeared, since Python's regex took seconds per gigabyte. A found author is written into
+has closed. That search is a single `grep` over the transcripts active from when the
+folder appeared to when its `meta.json` last named a pane, since Python's regex took seconds per gigabyte. A found author is written into
 the folder's `meta.json` with the pane it was found for, marked `generated` like a
 description: the search runs once per folder and claim (another pane named there is a
 session taking the page on, searched for from then), not once per daemon restart, which had made

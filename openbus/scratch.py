@@ -691,8 +691,8 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: (i["since"], i["named"])
-                                                for i in due})
+        hits = agent_history.writers(
+            _MENTION, {i["name"]: tuple(sorted((i["since"], i["named"]))) for i in due})
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
@@ -714,7 +714,8 @@ def _save(i: dict, session: str) -> None:
     for: both or neither, and only over the ones read with it (a page taken on since)."""
     def pair(current: dict) -> dict | None:
         keys = ("agent_session", "agent_for_pane", "pane")
-        if tuple(str(current.get(k) or "").strip() or None for k in keys) != i["found"]:
+        if tuple(v.strip() if isinstance(v := current.get(k), str) and v.strip() else None
+                 for k in keys) != i["found"]:
             return None  # rewritten meanwhile: the next look reads it again
         return _generated(current, {"agent_session": session, "agent_for_pane": i["found"][2]}
                           if i["found"][2] else {"agent_session": session})
