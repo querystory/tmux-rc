@@ -567,17 +567,18 @@ def _ask_view(text: str) -> str:
     return message + visible.removeprefix("\n")
 
 
-def _answered_question(question, view: str) -> re.Match | None:
+def _answered_question(question, view: str) -> tuple[re.Match, int] | None:
     """A Claude text question with the user's own turn (a typed ❯ row at the margin, where
     Claude's output is indented and its notices take ›) below it, above the input box:
-    answered there. With no input box a dialog holds the screen, and its ❯ row is a cursor,
-    not a turn."""
+    answered there: the question's match and where that turn starts. With no input box a
+    dialog holds the screen, and its ❯ row is a cursor, not a turn."""
     prompt = _question_prompt(question)
     text = prompt and question.get("answer_style", "text") == "text"
     found = text and _last_occurrence(prompt, view)
     *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
     rows = _USER_ROW_RE.finditer(view, found.end(), box.start()) if found and box else ()
-    return found if any(view[m.start()] == "❯" for m in rows) else None
+    reply = next((m.start() for m in rows if view[m.start()] == "❯"), None)
+    return None if reply is None else (found, reply)
 
 
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
@@ -667,7 +668,8 @@ def _ground_visible_fields(
     elif bad_question and result.get("tool") == "shell":
         receipt, kind = _answered_prompt(result["question"], visible), "prompt"
     elif bad_question and result.get("tool") == "claude":
-        receipt, kind = _answered_question(result["question"], visible), "question"
+        answered = _answered_question(result["question"], visible)
+        receipt, kind = answered and answered[0], "question"
     if receipt:
         evidence = (
             f"[Completed {kind} — question and chosen answer explain the resumed task;\n"
@@ -689,8 +691,8 @@ def _ground_visible_fields(
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
     if retry and receipt and kind == "question" and isinstance(retry.get("offers"), list):
-        # The answered question's own replies ("Build B") are no offer any more.
-        retry["offers"] = [o for o in retry["offers"] if str(o) not in receipt[0]]
+        # Only what followed the user's answer offers replies now ("Build B" was the old ask's).
+        retry["offers"] = screen_offers(retry["offers"], visible[answered[1]:].partition("\n")[2])
     if bad_action:
         # Only the viewport re-read vouches for a link: the first read also saw history.
         # Links survive a failed re-read, which the watcher publishes on the kept card.
