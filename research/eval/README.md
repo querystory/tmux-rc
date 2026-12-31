@@ -289,7 +289,7 @@ actually hit:
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
-| `437_bootstrap_summary_not_mood` | synthetic: a session summary whose user mostly swears at a CLI's approval prompts → the summary tells the three settings fixed, not the user's mood |
+| `447_bootstrap_summary_not_mood` | synthetic: a session summary whose user mostly swears at a CLI's approval prompts → the summary tells the three settings fixed, not the user's mood |
 | `438_bootstrap_codex_summary_not_mood` | synthetic: the same in Codex, about a notifier's popups → the three places it was configured, not the user's mood |
 | `439_bootstrap_summary_no_problem` | synthetic: a routine feature request with nothing broken → the summary tells the work and invents no problem |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |

@@ -216,7 +216,9 @@ class Export:
     @property
     def failed(self) -> str:
         """Why what was read last is a copy from before, if it is."""
-        return "the export can't be read" if self._failed else ""
+        if not self._failed:
+            return ""
+        return "the Google sign-in has expired" if self.expired else "the export can't be read"
 
     @property
     def expired(self) -> bool:

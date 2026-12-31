@@ -42,6 +42,12 @@ def root(monkeypatch, tmp_path):
     return tmp_path
 
 
+def _writer_in(monkeypatch, pane):
+    """Every page's writer session found running in `pane` (None: in no pane seen)."""
+    monkeypatch.setattr(scratch, "_locate", lambda ids, _pane_of: {
+        sid: ({"session_id": sid, "running": True}, pane) for sid in ids})
+
+
 def _pages():
     """The prompt's scratch lines, newest first."""
     return L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1].splitlines()
@@ -53,7 +59,7 @@ def _read(args):
     return session.responses[0][1]
 
 
-def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc):
+def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc, monkeypatch):
     _folder(root, "flaky-report", "index.md", "# Flaky tests\n\nThree fail.",
             {"title": "Flaky tests", "description": "Which tests fail and why",
              "agent_session": "w1"},

@@ -501,7 +501,7 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
 ])
 def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdict, rejects,
                                                                    passes):
-    sample = load_corpus("437_bootstrap_summary_not_mood")[0]
+    sample = load_corpus("447_bootstrap_summary_not_mood")[0]
     bad = sample.expected["judge_rejects"]
     systems, judged = [], []
     model = lambda system, text: systems.append(system) or reply  # noqa: E731
@@ -551,7 +551,7 @@ def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["eval", "--prompt", str(prompt)])
     cli.main()
     assert seen and not any(s.bootstrap for s in seen)
-    monkeypatch.setattr(sys, "argv", [*sys.argv, "--sample", "437_bootstrap_summary_not_mood"])
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--sample", "447_bootstrap_summary_not_mood"])
     with pytest.raises(SystemExit) as refused:  # a picked summary sample is refused, not dropped
         cli.main()
     assert refused.value.code == 2
