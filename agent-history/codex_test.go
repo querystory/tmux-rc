@@ -104,7 +104,7 @@ func TestReadCodex(t *testing.T) {
 	// An unreadable name log is an error, not an untitled thread, and isn't cached.
 	if os.Getuid() != 0 {
 		names := filepath.Join(codexDir(), "session_index.jsonl")
-		nameLog.path = ""
+		delete(nameLogs, names)
 		must(t, os.Chmod(names, 0o000))
 		if _, err := ReadCodex(sessions[0]); err == nil {
 			t.Errorf("unreadable name log read as no names")
@@ -375,14 +375,22 @@ func TestRunningCodex(t *testing.T) {
 	}
 	// start runs `argv0 args...`, waiting until it holds its file when it will; a
 	// command line is readable at once.
+	// tty, when set, starts the next in a session of its own: on that terminal (a pty,
+	// so in a pane), or with none ("none", so in no pane). Unset, it shares the test's.
+	tty := ""
 	start := func(argv0 string, holds bool, args ...string) *exec.Cmd {
 		cmd := exec.Command(codex, args...)
 		cmd.Args[0], cmd.Dir = argv0, bin
-		stdin, err := cmd.StdinPipe()
-		must(t, err)
-		t.Cleanup(func() { stdin.Close() })
 		cmd.Env = append(os.Environ(), "TMUX_PANE=%99")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: tty == "", Setsid: tty != ""}
+		if tty == "pty" {
+			cmd.Stdin = openPTY(t)
+			cmd.SysProcAttr.Setctty = true
+		} else {
+			stdin, err := cmd.StdinPipe()
+			must(t, err)
+			t.Cleanup(func() { stdin.Close() })
+		}
 		must(t, cmd.Start())
 		for deadline := time.Now().Add(5 * time.Second); holds && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			if _, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", cmd.Process.Pid)); err == nil {
@@ -442,6 +450,44 @@ func TestRunningCodex(t *testing.T) {
 	if r, ok := running(); ok {
 		t.Errorf("thread counted as running with nothing holding it: %+v", r)
 	}
+
+	// Open in two accounts (Move leaves a copy): the client is kept over the daemon's
+	// copy, whichever account is read first.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	var copies []string
+	for _, account := range []string{".codex", ".codex2"} {
+		f := filepath.Join(home, account, "sessions", name)
+		must(t, os.MkdirAll(filepath.Dir(f), 0o700))
+		must(t, os.WriteFile(f, nil, 0o600))
+		copies = append(copies, f)
+	}
+	for i := range copies {
+		client, daemon := start(codex, true, "hold", copies[i]), start(codex, true, "app-server", copies[1-i])
+		if r, ok := running(); !ok || r.PID != client.Process.Pid {
+			t.Errorf("client in %s, daemon in the other account = %+v, %v", copies[i], r, ok)
+		}
+		stop(client)
+		stop(daemon)
+	}
+	// Two clients, one in a pane and one in none: the pane's, whichever starts (and is
+	// read) first.
+	for i := range copies {
+		for _, paneFirst := range []bool{true, false} {
+			tty = map[bool]string{true: "pty", false: "none"}[paneFirst]
+			first := start(codex, true, "hold", copies[i])
+			tty = map[bool]string{true: "none", false: "pty"}[paneFirst]
+			second := start(codex, true, "hold", copies[1-i])
+			tty = ""
+			inPane := map[bool]*exec.Cmd{true: first, false: second}[paneFirst]
+			if r, ok := running(); !ok || r.PID != inPane.Process.Pid || r.TmuxPane != "%99" {
+				t.Errorf("client in a pane in %s, pane first %v = %+v, %v", copies[i], paneFirst, r, ok)
+			}
+			stop(first)
+			stop(second)
+		}
+	}
 }
 
 func TestCodexProcess(t *testing.T) {
@@ -485,4 +531,53 @@ func TestIndexRefusesPathShapedIDs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Root(), "escape")); err == nil {
 		t.Error("an entry was written outside the index")
 	}
+}
+
+// codexDir is the one account a test sets with CODEX_HOME.
+func codexDir() string { return codexDirs()[0] }
+
+func codexSessionsDir() string { return filepath.Join(codexDir(), "sessions") }
+
+// Every Codex account in HOME is indexed, as tmux-rc lists them (~/.codex2 too), but not
+// an import's backup; a thread copied to two (Move) is indexed from the newer copy, by
+// reconcile and by `session <id>` alike.
+func TestCodexSessionsListEveryAccountAndKeepTheNewerCopy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	moved, only := "0000aaaa-0000-7000-8000-000000000001", "0000bbbb-0000-7000-8000-000000000002"
+	write := func(account, id string, age time.Duration) string {
+		path := filepath.Join(home, account, "sessions/2026/09/01/rollout-2026-09-01T10-00-00-"+id+".jsonl")
+		must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must(t, os.WriteFile(path, []byte(`{"timestamp":"2026-09-01T10:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/r","source":"cli"}}`+"\n"), 0o600))
+		at := time.Now().Add(-age)
+		must(t, os.Chtimes(path, at, at))
+		return path
+	}
+	write(".codex", moved, 2*time.Hour)
+	newer, alone := write(".codex2", moved, time.Hour), write(".codex2", only, time.Hour)
+	write(".codex-work.pre-import-1", moved, 0)
+	sessions, err := codexSessions()
+	must(t, err)
+	copies, err := latestCopies(codex, sessions)
+	must(t, err)
+	var got []string
+	for _, files := range copies {
+		got = append(got, files[0])
+	}
+	slices.Sort(got)
+	check(t, "indexed", strings.Join(got, ","), newer+","+alone)
+
+	newest := write(".codex", moved, 0) // listed first now, and newer
+	must(t, IndexCodex(moved))
+	entries, err := indexEntries()
+	must(t, err)
+	var source string
+	for _, path := range entries {
+		if e, err := ReadEntry(path); err == nil && e.ID == moved {
+			source = e.Source
+		}
+	}
+	check(t, "session <id> source", source, newest)
 }

@@ -70,10 +70,11 @@ def codex_status_segments(text: str) -> tuple[str, ...]:
 def codex_status_line(home: Path) -> list:
     """The items Codex's config under `home` puts on its status line, in order."""
     try:
-        return tomllib.loads((home / "config.toml").read_text()).get("tui", {}).get(
+        line = tomllib.loads((home / "config.toml").read_text()).get("tui", {}).get(
             "status_line", [])
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):  # AttributeError: a `tui` that is no table
         return []
+    return line if isinstance(line, list) else []
 
 
 def codex_status_item(shown: list, screen: str, item: str) -> str:

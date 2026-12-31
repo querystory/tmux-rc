@@ -485,7 +485,13 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
     assert pane("t1") == "%4"
     assert pane("t2") == "%6"  # its old name is t1's no more
     assert pane("t3") is None  # two threads share the name
-    assert pane("t1", "/elsewhere/rollout-x.jsonl") is None  # no index found
+    # Running, its indexed copy on an account no pane is on: a title alone may be a previous
+    # client's, so only the pane's status bar, read on the pane's own account, counts (below).
+    moved = "/x/.codex-b/sessions/2026/01/02/rollout-x.jsonl"
+    assert pane("t1", moved) is None
+    for bad in ("tui = false", "[tui]\nstatus_line = false"):  # a bad config is no status line
+        (tmp_path / "config.toml").write_text(bad + "\n")
+        assert pane("t1") == "%4"
     # A pane the user named shows the name on its status bar, at thread-title's place in
     # the configured order: never another segment (a branch can share it), and never on a
     # bar showing another thread's id.
@@ -497,7 +503,7 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
         w.snapshots = {"%4": [{"id": "s", "ts": 1.0,
                                "text": "output\n\n› \n\n  " + " · ".join(segments)}]}
     bar("gpt-6 medium", "/repo", "Pick an export format")
-    assert pane("t1") == "%4"
+    assert pane("t1") == pane("t1", moved) == "%4"
     bar("gpt-6 medium", "Pick an export format", "Something else")
     assert pane("t1") is None
     (tmp_path / "config.toml").write_text('[tui]\nstatus_line = ["model-with-reasoning", '
@@ -517,11 +523,19 @@ def test_a_codex_status_bar_counts_only_on_the_rollouts_account(monkeypatch):
         for p in ("%1", "%2")})
     w.digest = lambda: [{"pane_id": "%1", "tool": "codex"}]
 
-    def pane(home):
-        return L.running_pane({"session_id": sid, "harness": "codex", "running": {"pid": 5},
-                               "source": f"{home}/sessions/2026/01/02/rollout-x.jsonl"}, w)
+    def pane(home, account=None, **running):
+        return L.running_pane({"session_id": sid, "harness": "codex", **running,
+                               "source": f"{home}/sessions/2026/01/02/rollout-x.jsonl"}, w, account)
     assert pane("/x/.codex-a") == "%1"
     assert pane("/x/.codex-b") is None  # only account a's pane shows it
+    # Running, and no account asked for: the thread is meant, and that pane is where it is,
+    # by the id at session-id's place on its own account's status bar, never in a branch's.
+    monkeypatch.setattr(L, "codex_status_line", lambda _home: ["session-id", "git-branch"])
+    assert pane("/x/.codex-b", running={"pid": 5}) == "%1"
+    w.snapshots["%1"][0]["text"] = f"output\n\n› \n\n  {sid[:-1]}9 · {sid}"
+    assert pane("/x/.codex-b", running={"pid": 5}) is None
+    w.snapshots["%1"][0]["text"] = w.snapshots["%2"][0]["text"]
+    assert pane("/x/.codex-b", "/x/.codex-b", running={"pid": 5}) is None
     w.digest = lambda: [{"pane_id": p, "tool": "codex"} for p in ("%1", "%2")]
     assert pane("/x/.codex-b") == "%2"  # not ambiguous: %1 is account a's copy
 
@@ -550,12 +564,20 @@ def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkey
     assert resume("/x/.codex-a", "%2") is None  # only the copy is
     assert resume("/x/.codex-b", "%1", "%2") == "%2"
     assert resume(None, "%1", "%2") == "%2"  # none asked for: the indexed copy's
+    monkeypatch.setattr(L, "codex_status_line", lambda _home: ["session-id"])
+    assert resume(None, "%1") == "%1"  # open only in the other account: there, not twice
     # agent-history pairs the only client with the id to the held thread, b's here too.
     sessions[sid]["running"] = {"pid": 2, "tmux_pane": "%2"}
     monkeypatch.setattr(tmux, "running_pane", lambda running, _birth: running["tmux_pane"])
     assert resume("/x/.codex-a", "%2") is None
     assert resume("/x/.codex-a", "%1", "%2") == "%1"
     assert resume("/x/.codex-b", "%2") == "%2"
+    # So one on another account than the indexed copy's counts only while it shows the thread:
+    # its client may have gone on to another since.
+    sessions[sid]["source"] = "/x/.codex-a/sessions/2026/01/02/rollout-x.jsonl"
+    assert resume(None, "%2") == "%2"
+    w.snapshots["%2"][0]["text"] = w.snapshots["%2"][0]["text"].replace(sid, sid[:-1] + "9")
+    assert resume(None, "%2") is None
     assert opened == []
 
 

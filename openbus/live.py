@@ -1558,7 +1558,9 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
-    With `account`, the copy in that config dir is meant, whichever the index names."""
+    With `account`, the copy in that config dir is meant, whichever the index names. Without,
+    the thread is: the indexed copy's pane, else, while it runs, the one pane on any account
+    showing it."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if entry.get("harness") == "codex":
@@ -1566,32 +1568,47 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
         home = Path(plan_usage.canonical(home)).resolve() if home else None
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
         if not (pane and _codex_in(str(running["pid"]), home)):
-            pane = _codex_pane(watcher, entry, home)
+            # Unasked and running: else the one pane on any account showing it (its client's
+            # pane alone proves nothing, as the pairing above is by id).
+            pane = _codex_pane(watcher, entry, home) or (
+                running and not account and _codex_pane(watcher, entry, None, anywhere=True))
     return pane or None
 
 
 def _codex_in(pid: str | None, home: Path | None) -> bool:
     """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
-    return home is None or (bool(pid) and plan_usage.home(
-        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
+    return home is None or (bool(pid) and _codex_home(pid) == home)
 
 
-def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
+def _codex_home(pid: str) -> Path:
+    return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
+
+
+def _codex_pane(watcher, entry: dict, home: Path | None, anywhere=False) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
     captured footer). Either counts only in a pane on `home`, where there is one: Move leaves
-    a copy of the thread, same id, in another account's, and the index names one of them."""
+    a copy of the thread, same id, in another account's, and the index names one of them.
+    `anywhere` looks on every account, by what the pane's own account puts at session-id's
+    and thread-title's places: an id in another segment (a branch) or a title the pane kept
+    from a previous client is no proof there."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
     codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
-    panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
-    if not panes and home:
-        shown, names = codex_status_line(home), codex_names(home)
-        panes = {p for p, title in codex.items()
-                 if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
+    panes = {p for p in codex if not anywhere and sid in codex_status_segments(_screen(watcher, p))}
+    if not panes:  # by its name, as each pane's own account knows it
+        by_home: dict[Path, dict] = {}
+        for p, title in codex.items():
+            if home or (pid := watcher.pane_birth(p)):
+                by_home.setdefault(home or _codex_home(pid), {})[p] = title
+        for at, titles in by_home.items():
+            shown, names = codex_status_line(at), codex_names(at)
+            panes |= {p for p, title in titles.items()
+                      if codex_thread(names, "" if anywhere else title, shown,
+                                      _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
 
