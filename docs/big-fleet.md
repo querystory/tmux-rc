@@ -77,9 +77,11 @@ blocked**, labelled with the reset time the agent printed ("resets 4:10pm"). It 
 under Needs you, because there is nothing for you to answer: you can wait for the reset,
 or carry the work elsewhere.
 
-To carry it, open the pane's "…" menu: **Move to another agent…** takes a Claude Code
-conversation to Codex, or a Codex one to Claude Code, in a new window beside the old one.
-The item shows only when the other agent is signed in on this machine. Your messages and
+To carry it, open the pane's "…" menu: **Send to another agent…**, then **Full transcript**
+(rather than AI Handoff, which sends a written brief, or Paste, the default when the
+brief-writing model is turned off), takes a Claude Code conversation to Codex, or a Codex one
+to Claude Code, in a new window beside the old one. The other agent can be picked only when
+it is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut
 to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
 the model's private reasoning is not copied. On its way to Claude Code, a very long Codex
@@ -90,15 +92,21 @@ branch, the first lines of `git status` (a new folder is one line), recent tool 
 may have been cut off, and the path of the full transcript. It can search that for what
 did not carry over, the full tool output and any saved reasoning included, and what it
 reads there goes to its vendor too. The note asks it to tell you what is done and what is
-left, then wait for you. That is one turn on the account it moved to.
+left, then wait for you, or do what you typed under "What should it do next?". That is one
+turn on the account it moved to.
 
-The move is a copy. The old pane keeps running until you exit it, and the original
+The move is a copy. The old pane keeps running until you exit it, unless you ticked "Close
+this window after it starts", which closes it, every split with it, once the new window
+shows the conversation. It stays open for you to close if that takes more than a few seconds
+(Codex shows it by the session id in its status bar, or a thread name no other thread
+shares), or if the old window took a new
+turn or changed meanwhile. The original
 conversation stays readable where it was. What a move copies:
 [the design note](design/agent-accounts.md#moving-a-session-to-another-agent).
 
 ## Old sessions: get the memory back
 
-Nothing ever closes an agent. Each open Claude Code session holds a few hundred megabytes
+Nothing closes an agent unless you ask. Each open Claude Code session holds a few hundred megabytes
 whether or not anyone has typed into it this month, and one day the dashboard says
 **Memory is tight**. You have forty idle sessions and no idea which ones still matter.
 

@@ -322,6 +322,8 @@ class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likew
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
     agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
     source_account: str = ""
+    ask: str = Field("", max_length=agent_move.ASK_CHARS)  # the person's next step, after the note
+    close: bool = False  # close the source window once the new agent has started
 
 
 class NewWindowBody(BaseModel):
@@ -2734,11 +2736,32 @@ def _started(s, target: Path, pane_id: str) -> bool:
     return True
 
 
+def _shows(pane_id: str, session_id: str) -> bool:
+    """Whether the window shows `session_id` as its agent's own, as Expunge identifies a pane
+    but without its deletion checks: the proof a move's close needs, as a command line or an
+    open file can come before a refused resume. Any failure (tmux, an odd config) only means
+    not shown: the send already stands."""
+    with suppress(Exception):
+        pane = tmux.find_pane(pane_id)
+        return bool(pane and pane.pid) and expunge.identify(
+            pane.pid, tmux.capture_pane(pane.id), session_id, pane.title).session_id == session_id
+    return False
+
+
+def _resumed(pane_id: str, session_id: str) -> bool:
+    """_shows within MOVE_START_S, a slow probe that answers late included."""
+    deadline = time.monotonic() + MOVE_START_S
+    while not (shown := _shows(pane_id, session_id)) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return shown and time.monotonic() <= deadline
+
+
 @app.post("/api/panes/{pane_id}/move")
 def move_session(pane_id: str, body: MoveBody, request: Request):
     """Copy the pane's agent session to another account, or carry it to the other agent
     (agent_move), and resume it there, in a new window of the same session and cwd. The
-    source pane and its files are left as they are. See docs/design/agent-accounts.md.
+    source pane and its files are left as they are, unless `close` asks to close its window
+    once the new agent has started (_close_source). See docs/design/agent-accounts.md.
     One at a time from the lookup through the launch: a move waiting on another (an import
     can take a while) sees the pane as it is then, and the first one's agent."""
     with _MOVES:
@@ -2769,6 +2792,11 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
+    if body.close and not body.agent_token:  # only a sheet's binding can tell its pane changed
+        _refuse(request, "move_session", detail, 400, "closing needs the sheet's agent and account")
+    if "\0" in body.ask or (body.ask.strip() and to == s.harness):  # it rides the note
+        _refuse(request, "move_session", detail, 400,
+                "a next step goes only to the other agent, as plain text")
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     path = tmux.session_path(pane.session)
@@ -2785,6 +2813,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 return accounts.running(replace(s, harness=to, root=target, session_id=sid),
                                         target)
             logs = agent_move.transcripts(s)  # the ones the note names too
+            sent = _sizes(logs)  # what the copy took: a later turn keeps the source open
             moved = replace(s, harness=to, root=target, session_id=agent_move.move(
                 s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy, logs))
         elif not body.resume_existing:
@@ -2801,8 +2830,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
-    argv = [*accounts.RESUME[to], moved.session_id,
-            *([agent_move.note(s, cwd, path, logs)] if to != s.harness else [])]  # first message
+    argv = [*accounts.RESUME[to], moved.session_id,  # then its first message
+            *([agent_move.note(s, cwd, path, logs, body.ask)] if to != s.harness else [])]
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
@@ -2818,7 +2847,44 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    return {**_opened(new), "copied": copied}
+    # Closed only once the new window shows the session, checked again before and after the
+    # source is, and the source took no turn since it was sent, checked last of all. Not shown
+    # (or gone by the last look): reported as not started, so the sheet asks to check first.
+    opened = body.close and _resumed(new, moved.session_id) and _shows(new, moved.session_id)
+    closed = opened and _close_source(request, pane.id, body, lambda: _shows(
+        new, moved.session_id) and _all_sent(agent_move.transcripts(s), sent))
+    started = closed or (opened and _shows(new, moved.session_id))
+    return {**_opened(new), "copied": copied, "closed": closed,
+            **({"started": started} if body.close else {})}
+
+
+def _sizes(logs: list[Path]) -> list[tuple[Path, int]]:
+    """Each transcript with its size: whether the conversation went on."""
+    return [(p, p.stat().st_size) for p in logs]
+
+
+def _all_sent(logs: list[Path], sent: list[tuple[Path, int]]) -> bool:
+    """Whether the copy holds all of `logs`: none grew since `sent`, and each ends in a whole
+    line, as a copy leaves out a record still being written."""
+    def ended(p: Path) -> bool:
+        with p.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read() == b"\n"
+    return all(map(ended, logs)) and _sizes(logs) == sent  # the size last, nearest the close
+
+
+def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool:
+    """Close the window the work was sent from by exact id and birth (_kill_window's guard and
+    audit), while it still holds the agent, conversation and account it was sent from and
+    `ready()` holds, checked last before the kill. Whether it closed; anything changed leaves
+    it open and the send standing."""
+    with suppress(Exception):  # any doubt keeps it open: the send already stands
+        _handoff_source(pane_id, body.birth, body)
+        if ready():
+            _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)
+            _audit(request, "kill_window", pane_id, "after a send")
+            return True
+    return False
 
 
 def _handoff_started(pane_id: str, to: str) -> str:
@@ -2862,7 +2928,7 @@ def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = Non
     if expected and (live.token, session.session_id if session else "", account) != (
             expected.agent_token, expected.session_id, expected.source_account):
         raise HTTPException(409, "the agent, conversation or account in this pane changed "
-                                 "since the menu opened: open Move again")
+                                 "since the menu opened: open Send to another agent again")
     with suppress(OSError):
         pane = replace(pane, cwd=os.readlink(f"/proc/{live.pid}/cwd"))
     return pane, live, session, account
@@ -2943,9 +3009,9 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         source = _handoff_extract(pane, live, session)
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
         _require(source.evidence_kind == body.expected_evidence, 409,
-                 "what would be sent changed since it was shown: open Move again")
+                 "what would be sent changed since it was shown: open Send to another agent again")
         _require(body.paste or body.daemon_vendor == handoff.daemon_vendor(), 409,
-                 "who would read it changed since it was shown: open Move again")
+                 "who would read it changed since it was shown: open Send to another agent again")
         preview = handoff.build_preview(source, body.paste)
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)

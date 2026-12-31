@@ -271,14 +271,18 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Move to another agent…** offers two methods. **AI Handoff**, the default, starts
-any agent on a short brief the person edits first; it has its own endpoints and
-[design](cross-harness-handoff.md). **Full transcript**, described here, carries a Claude Code
+Pane "…" → **Send to another agent…** offers three methods. **AI Handoff**, the default unless
+the brief-writing model is turned off, starts any agent on a short brief the person edits first, and
+**Paste** (the default otherwise) on an excerpt of it, word for word, that they can edit; both have their own
+endpoints and [design](cross-harness-handoff.md). **Full transcript**, described here and
+offered only between Claude Code and Codex, carries a Claude Code
 conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in
 accounts. It uses the account move's endpoint and guarantees (one request bound to the
 incarnation and session, one move at a time, the PATH check, a new window in the same session
-and cwd, the audit, never a kill); only what lands on the target differs. After either method
-the old pane is closed by hand.
+and cwd, the audit); only what lands on the target differs. After any method the old window is
+closed by hand, or, after Full transcript, by the server once the new agent has the session open,
+if the person ticked "Close this window after it starts" (see
+[the handoff's safety notes](cross-harness-handoff.md#safety)).
 
 The target gets the conversation itself: no summary is written for the move. What Claude
 Code had already compacted arrives as Claude's own summary of it (below). Otherwise the
@@ -330,7 +334,10 @@ came from, where the full original transcript is, the git branch and the first l
 `git status` (a new folder is one line), and recent tool calls that had no result yet. It
 asks the agent to check where things stand, say what is done and what is left, and then
 wait: the old pane may still be running in the same folder, and two agents editing one
-checkout is the worst outcome of a move. Waiting is an instruction, not a lock. The turn
+checkout is the worst outcome of a move. Waiting is an instruction, not a lock, and the
+default: a next step the person writes on the sheet replaces it, as they have chosen to let
+the new agent act (ticking the close option ends the old pane once the new one has the
+conversation, otherwise stopping it is theirs). The turn
 is spent on the target account. The sheet says so, and that the branch, file names and the
 full transcript are within the new agent's reach: searching that file can show the new
 vendor what the notes leave out, uncut tool output and any reasoning saved as text. The
@@ -343,9 +350,9 @@ old account, which is often out of quota when someone moves, or from the new one
 has to read the history anyway; and it can leave something out without anyone noticing.
 The note travels as an argument of the resume command, which both CLIs take as the first
 prompt, so it stays small (tmux refuses a command over 16 KB) and holds only what any
-local user may see in a process list: paths, branch and file names, and tool names, never
-the conversation or a tool's input or output. Nothing replays it, since a later resume is
-built from the session's id alone. Outside a repository, or when git is slow, the note
+local user may see in a process list: paths, branch and file names, tool names, and the
+person's own next step if they wrote one, never the conversation or a tool's input or
+output. Nothing replays it, since a later resume is built from the session's id alone. Outside a repository, or when git is slow, the note
 goes without the git lines; git runs none of the repository's own helpers for it, as in
 side by side.
 

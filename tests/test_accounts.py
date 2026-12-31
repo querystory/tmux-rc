@@ -743,6 +743,32 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
     assert moving(".claude-personal", replace=True, resume_existing=True).status_code == 400
 
 
+def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
+    monkeypatch.setattr(S, "MOVE_START_S", 0)
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: 0))  # no time passes
+    monkeypatch.setattr(T, "find_pane", lambda _id: T.Pane("work", "2", "w", "0", "%42", "codex",
+                                                          "t", pid="7"))
+    monkeypatch.setattr(T, "capture_pane", lambda _id: "screen")
+    seen = []
+    def identify(pid, screen, expected, title):  # as Expunge reads the new window
+        seen.append((pid, screen, expected))
+        if expected != "thread-1":
+            raise expunge.Refused("this pane is running a different session now")
+        return SimpleNamespace(session_id=expected)
+    monkeypatch.setattr(expunge, "identify", identify)
+    assert S._resumed("%42", "thread-1") and not S._resumed("%42", "thread-2")
+    assert seen == [("7", "screen", "thread-1"), ("7", "screen", "thread-2")]
+    monkeypatch.setattr(T, "capture_pane", lambda _id: (_ for _ in ()).throw(
+        subprocess.CalledProcessError(1, "tmux")))
+    assert not S._resumed("%42", "thread-1")  # tmux gone: not shown, never an error
+    monkeypatch.setattr(T, "capture_pane", lambda _id: "screen")
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=iter([0, 6]).__next__))
+    assert not S._resumed("%42", "thread-1")  # shown, but only after the deadline
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: 0))
+    monkeypatch.setattr(expunge, "identify", lambda *_: {}.tui)  # an odd config: not shown
+    assert not S._resumed("%42", "thread-1")
+
+
 def test_a_bind_mounted_alias_of_its_own_dir_is_refused(home, moving, monkeypatch):
     monkeypatch.setattr(accounts.Path, "samefile", lambda *_: True)  # one dir, two mounts
     r = moving(".claude-personal", replace=True)
@@ -873,6 +899,59 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
         LookupError("this session has no transcript to move yet")))
     r = moving(".codex2", agent="codex")
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
+
+
+def test_a_send_closes_its_window_only_once_the_new_agent_started(client, home, moving,
+                                                                  monkeypatch):
+    kills, pane, session = [], *S._pane_session("%9", "1", SID)[:2]
+    shown = []  # the sheet's binding, rechecked before closing: a raise is a changed pane
+    monkeypatch.setattr(S, "_handoff_source", lambda *_: shown.pop(0)() or (pane, 0, session, ""))
+    monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
+    monkeypatch.setattr(S.app.state, "watcher", SimpleNamespace(
+        drop_panes=lambda _: None, carry_prs=lambda *_: None, request_reparse=lambda _: None),
+        raising=False)
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    monkeypatch.setattr(S, "_resumed", lambda *_: True)
+    monkeypatch.setattr(S, "_shows", lambda *_: True)
+    def send(*binding, **flags):
+        shown[:] = binding or [lambda: None] * 2
+        return moving(".codex2", agent="codex", agent_token="claude:1:1", **flags)
+    assert send().json()["closed"] is False and kills == []  # not asked
+    r = send(ask="Rewrite the copy", close=True)
+    assert r.status_code == 200 and r.json()["closed"] and kills == [("%9", "1")]
+    argv = [a for a in client.calls if a[0] == "new-window"][-1]
+    assert argv[-1].endswith("wrote for you:\nRewrite the copy")  # its first message
+    def changed():
+        raise S.HTTPException(409, "the pane runs another session now")
+    assert send(lambda: None, changed, close=True).json()["closed"] is False  # another chat
+    for ask in ("a\0b", "x" * 1001):  # never reaches the command line
+        assert send(ask=ask).status_code in (400, 422)
+    assert moving(".codex2", agent="codex", close=True).status_code == 400  # no binding to recheck
+    monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
+    assert send(close=True).json()["closed"] is False
+    monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
+    monkeypatch.setattr(S, "_shows", lambda *_: False)  # gone by the last check: not started
+    def outcome():  # one send's
+        r = send(close=True).json()
+        return r["closed"], r["started"]
+    assert outcome() == (False, False)
+    looks = [True]  # shown at first, gone by the recheck: not started either
+    monkeypatch.setattr(S, "_shows", lambda *_: bool(looks and looks.pop()))
+    assert outcome() == (False, False)
+    monkeypatch.setattr(S, "_shows", lambda *_: True)
+    log = home / f".claude/projects/-p/{SID}.jsonl"
+    whole = log.read_text()
+    log.write_text(whole + '{"type": "assistant"')  # a message still being written: not copied
+    assert outcome() == (False, True)
+    log.write_text(whole)  # then the source takes a turn mid-send
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: log.open("a").write("{}\n") and "thread-1")
+    assert outcome() == (False, True)
+    monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
+    assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],
+                                       "closed": False, "started": False}
+    assert moving(".claude-personal", ask="Rewrite the copy").status_code == 400  # no note
+    monkeypatch.setattr(S, "_started", lambda *_: False)  # the agent never shows as running
+    assert send(close=True).status_code == 500 and kills == [("%9", "1")]
 
 
 @pytest.mark.parametrize(("source", "account", "agent", "moved"), [
