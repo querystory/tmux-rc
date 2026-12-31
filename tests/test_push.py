@@ -564,6 +564,48 @@ def test_key_notice_action_sends_its_own_key_without_enter(rig, sent):
     assert sent == [("%1", "f", {"enter": False, "literal": True, "expected_pid": "123"})]
 
 
+def test_key_notice_chord_only_opens_the_app(tmp_path):
+    """A chord approves a command the notification never names, so it offers no action;
+    a one-letter key beside it still does."""
+    clock = [100.0]
+    watcher = Watcher()
+    watcher.states = [waiting({"prompt": "worker needs approval for Bash",
+                               "answer_style": "key",
+                               "options": ["Approve", "Manage", "Retry"],
+                               "keys": ["C-k", "M-j", "r"]})]
+    service, sender = manager(tmp_path, watcher, clock)
+    service.evaluate()
+    clock[0] += push.SETTLE_SECONDS
+    service.evaluate()
+    assert [a["action"] for a in sender.payloads[0]["actions"]] == ["answer:2"]
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_each_command_a_chord_notice_asks_about_is_news(tmp_path, retry):
+    """A chord notice's notification has the same words and buttons (none, or a one-letter
+    key's) for every command, so its frame (the command among its rows) tells the next
+    worker's ask apart."""
+    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
+                "options": ["Approve", "Manage", "Retry"][:2 + retry],
+                "keys": ["C-k", "M-j", "r"][:2 + retry]}
+    def notice(command, turn, labels=str):
+        screen = (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
+                  f" ┃ ctrl+k approve · alt+j manage{' · r retry' * retry}\n")
+        q = {**question, "options": [labels(o) for o in question["options"]]}
+        return [{**waiting(q, screen), "turn": turn}]
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    # The next command is news, its labels reworded or not; the same command reworded on a
+    # new turn (a swarm row moved) is not: with Retry on it, its button is refreshed quietly.
+    for state in (notice("git log -5", "1"), notice("rm -rf build", "2", str.lower),
+                  notice("rm -rf build", "3")):
+        watcher.states = state
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+        service.evaluate()
+    assert [p["silent"] for p in sender.payloads] == [False, False, *[True] * retry]
+
+
 def test_action_refuses_a_screen_advanced_from_the_keyboard(rig, sent, _screen):
     """Keyboard input never reaches the input generation: until the new frame's parse is
     published, only a fresh capture shows the notification's question is gone."""
@@ -695,6 +737,7 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     assert tap(token()).status_code == 409
     assert sent == []
     _screen[0] = box("sleep 10s")
+    assert tap(token(), "C-k").status_code == 409  # the card never sends a chord: an old tab
     assert tap(token()).status_code == 200
     assert sent == ["1"]
     # Until a reparse reads the pane again the screen still shows the same question, but

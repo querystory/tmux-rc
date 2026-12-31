@@ -36,3 +36,11 @@ test("a key notice sends the option's own key, never Enter", () => {
   assert.deepEqual(answerBody(notice, "Fork", 1), digit("f"));
   assert.equal(answerBody({ ...notice, keys: [] }, "Retry", 0), null);
 });
+
+test("a chord is never sent from the card: its tap opens the terminal", () => {
+  const box = { answer_style: "key", options: ["Approve", "Retry"], keys: ["C-k", "r"], fp: "q1" };
+  assert.equal(answerBody(box, "Approve", 0), null);
+  assert.deepEqual(answerBody(box, "Retry", 1), digit("r"));
+  // One character outside the BMP is two UTF-16 units, and still typed as itself.
+  assert.deepEqual(answerBody({ ...box, keys: ["𝒜", "r"] }, "Approve", 0), digit("𝒜"));
+});

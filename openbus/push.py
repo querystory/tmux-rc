@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
-from .classify import _host_tool, is_approval
+from .classify import _host_tool, chorded, is_approval
 from .history import snoozed
 
 logger = logging.getLogger(__name__)
@@ -602,7 +602,7 @@ class PushManager:
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str | tuple], float] = {}
+        self._asked: dict[tuple, float] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
@@ -863,8 +863,11 @@ class PushManager:
             # another question read off that same screen is a misread; off a new one, or
             # over another command where both name one (the normalized screen may not tell
             # "sleep 10s" from "sleep 20s"), it ends the hold. The rows and heading a generic
-            # prompt names ("Do 1 now?") are part of the question too (_same_ask).
-            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
+            # prompt names ("Do 1 now?") are part of the question too (_same_ask). A chord
+            # notice keeps no context: its frame holds the command.
+            context = (question or {}).get("context") or (
+                pane.get("frame") if chorded(question or {}) else None)
+            same = (str((question or {}).get("prompt")), context,
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
@@ -911,7 +914,7 @@ class PushManager:
                 continue
             if now - inputs[key][1] < ANSWERED_QUIET_SECONDS:  # the user has just answered
                 continue
-            offered = renderable_options(question)[:2] if question else []
+            offered = renderable_options(question) if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
             # nothing; classify._restate), else the prompt itself, then the list rows
             # it names ("Do 1 now?" alone says nothing either), led by what is being decided
@@ -936,6 +939,11 @@ class PushManager:
                     or (items and len(body) > PUSH_BODY_MAX)
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
+            # A key notice's chord ("C-k" approve) answers a command its body never names
+            # (classify keeps no ask for a key question), so it too only opens the app. The
+            # two-action cap comes after, so chords ahead of a "Retry" key can't crowd it out.
+            keys = (question or {}).get("keys") or []
+            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1][:2]
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
             # not. So the same ask is not news again for a while, whatever the turn. One
@@ -943,8 +951,12 @@ class PushManager:
             # the rows on offer and the command they decide, so a re-read that rewords a
             # prompt the body does not show is no news.
             body = _push_text(body, PUSH_BODY_MAX)
-            asked = (key, fp if offered else (body, (question or {}).get("context"),
-                                              *renderable_options(question or {})))
+            # A chord notice's words, labels and buttons repeat for every command: its frame
+            # names it, and with no action to answer stands for the rest.
+            frame = pane.get("frame") if chorded(question or {}) else None
+            asked = (key, fp if offered else frame or (body, (question or {}).get("context"),
+                                                       *renderable_options(question or {})),
+                     frame)
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
             # whenever they change or a reading in between voided them (the nonce cleanup

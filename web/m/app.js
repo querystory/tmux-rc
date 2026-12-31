@@ -2290,11 +2290,15 @@ async function answer(id, option, index, offer = false) {
   // digit both land in the picker's search box. It needs a verified walk, and the walk
   // stops the moment its pane is off screen, so a sidebar tap opens the pane first.
   const q = offer ? {} : current.question, cursor = q.answer_style === "cursor", body = !cursor && answerBody(q, option, index);
-  // Open the pane first, as the cursor walk does, so the keyboard reaches the right one.
-  if ((cursor || !body) && active !== id) navigate(id);
+  // A walk opens its pane first. A tap the card cannot send (a chord, which approves a
+  // command the card never names; a menu row past 9) opens the pane's terminal instead.
+  if (!cursor && !body) {
+    leaveChatFull(); navigate(id, "terminal");
+    if ($("keys").hidden) $("keyboard").click();
+  } else if (cursor && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)
-    : body ? await sendKeys(body, id) : notice("Use the keyboard for this option.")));
+    : body ? await sendKeys(body, id) : notice("Answer this one in the terminal.")));
 }
 
 // A brand-new session at its welcome screen (classify._ground_fresh): the agent's logo, the
@@ -2476,11 +2480,14 @@ for (const [id, label, glyph] of TABS) {
 //
 // Ctrl-X then Ctrl-S is Claude Code's "send now" chord for flushing queued messages.
 //
+// Ctrl-K and Alt-J approve and manage an Antigravity worker's command: its card opens the
+// terminal, key row and all, for them (answer).
+//
 // Fourth slot is the SPOKEN name, defaulting to the visible label. Only a button labelled
 // with a glyph or an abbreviation needs one: a screen reader handed "⇧←" announces two arrow characters,
 // or nothing at all — useless for the very key you opened the row to press. The icon
 // buttons (Up/Down) already carry words, so they need nothing extra.
-for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["\u21e7Tab", "BTab", null, "Shift+Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-T", "C-t"], ["Ctrl-K", "C-k"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
+for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["\u21e7Tab", "BTab", null, "Shift+Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-T", "C-t"], ["Ctrl-K", "C-k"], ["Alt-J", "M-j"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
   const button = document.createElement("button"); button.title = aria; button.setAttribute("aria-label", aria);
   if (name) html(button, licon(name, 18)); else text(button, label);
   button.onclick = () => sendKeys({ keys: key === "prefix" ? keyPrefix() || "C-b" : key, ...(key === "prefix" ? { prefix: true } : {}), enter: false, literal: false });

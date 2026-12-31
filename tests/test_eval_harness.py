@@ -507,8 +507,17 @@ def test_keys_expectation_pins_each_action_to_its_key():
     assert score_structured(got(["Retry", "Fork"], ["r", "f"]), want)[0]
     assert score_structured(got(["retry"], ["r"]), want)[0]  # an action left out sends nothing
     for opts, keys in ((["Retry", "Fork"], ["f", "r"]), (["Exit"], ["q"]), (None, None),
-                       (["Retry", "retry"], ["f", "r"]), (["Retry", "Fork"], ["r"])):
+                       (["Retry", "retry"], ["f", "r"]), (["Retry", "Fork"], ["r"]),
+                       (["Retry", "Close"], ["r", None])):
         _assert_misses(got(opts, keys), want, "keys")
+    # keys_all: every action drawn, so one left out or hidden as the free-text row misses.
+    every = {"question": {**want["question"], "keys_all": True}}
+    assert score_structured(got(["Retry", "Fork"], ["r", "f"]), every)[0]
+    _assert_misses(got(["retry"], ["r"]), every, "keys")
+    hidden = got(["Retry", "Fork"], ["r", "f"])
+    for free, drawn in ((1, False), (False, True)):  # false is no index: both are drawn
+        hidden["question"]["free_text"] = free
+        assert score_structured(hidden, every)[0] is drawn
 
 
 def test_a_pinned_free_text_rejects_a_hidden_button():

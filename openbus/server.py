@@ -1525,6 +1525,10 @@ def send(pane_id: str, body: SendBody, request: Request):
     # one ask says Yes to whatever replaced it. So a one-key answer names its question,
     # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
+    if fp and len(body.keys) > 1:  # a chord ("C-k"): the card opens the terminal for it,
+        # so only an out-of-date tab sends one
+        _audit(request, "send_keys", pane_id, detail, outcome="refused: a chord answer")
+        raise HTTPException(409, "This page is out of date. Reload it, then answer.")
     birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
 
     shown = []  # the screen a menu answer lands on, read under the send lock

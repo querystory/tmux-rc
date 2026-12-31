@@ -1527,13 +1527,65 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
             "prompt": "Close it there and press R to continue here.", "answer_style": "key",
             "options": ["Retry", "Fork"], "keys": ["r", "f"], **fields}}
     # No › composer, and a ■ error above it: the notice still waits on the user, by its key.
-    result = classify(_pane("codex"), screen, notice())
-    assert result["waiting_on"] == "user"
-    assert result["question"]["keys"] == ["r", "f"]
-    assert result["question"]["answer_style"] == "key"
+    # Earlier output naming another binding ("ctrl+r retry") takes nothing from it.
+    above = screen.replace("[visible screen]\x1f\n", "[visible screen]\x1f\nctrl+r retry\n")
+    assert "ctrl+r retry" in above
+    for shot in (screen, above,
+                 screen.replace("r retry   f fork", "[r] Retry   [f] Fork"),  # bracketed
+                 screen.replace("r retry   f fork", "r  retry   f  fork"),  # padded
+                 screen.replace("r retry   f fork", ""),  # only "press R to continue"
+                 above.replace("r retry   f fork", ""),  # both: the mention is above it
+                 # an unrelated chord below: it names no action of the notice's
+                 screen.replace("r retry   f fork", "alt+s board")):
+        result = classify(_pane("codex"), shot, notice())
+        assert result["waiting_on"] == "user"
+        assert result["question"]["keys"] == ["r", "f"]
+        assert result["question"]["answer_style"] == "key"
     # A key that is not one key is read as text, which Codex has nowhere to type.
     for bad in ({"keys": ["r"]}, {"keys": ["retry", "f"]}, {"keys": [" ", "f"]}):
         assert "question" not in classify(_pane("codex"), screen, notice(**bad))
+
+
+def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "antigravity")
+    screen = _sample("327_antigravity_swarm_approval_chord_keys")
+    def box(keys, options=("Approve", "Manage"), prompt="worker needs approval for Bash"):
+        return lambda _system, _text: {"activity": "waiting", "question": {
+            "prompt": prompt, "answer_style": "key", "options": list(options), "keys": keys}}
+    def style(shot, read):
+        return classify(_pane("agy"), shot, read).get("question", {}).get("answer_style")
+    # A command quoting another pairing, or a Unicode case fold before the hint, changes
+    # nothing: only the notice's own hint row is read.
+    quoting = screen.replace("exports/ferry_times.csv)", 'İstanbul; printf "ctrl+k manage")')
+    capital = screen.replace("ctrl+k approve · alt+j manage", "Ctrl+k approve · Alt+j manage")
+    for keys, options, shot in ((["C-k", "M-j"], ("Approve", "Manage"), screen),
+                                (["C-k", "M-j"], ("Approve", "Manage"), capital),
+                                (["C-k", "M-]"], ("Approve", "Manage"),  # a bracket key
+                                 screen.replace("alt+j manage", "alt+] manage")),
+                                (["M-j", "C-k"], ("Manage", "Approve"), screen),  # any order
+                                (["C-k", "M-j"], ("Approve", "Manage"), quoting)):
+        result = classify(_pane("agy"), shot, box(keys, options))
+        assert result["question"]["answer_style"] == "key"
+        assert result["question"]["keys"] == keys
+    # Only Ctrl or Alt and one key: the screen's own spelling or a bare prefix is no key.
+    # Nor a chord the hint pairs with another action (Manage on ctrl+k would approve) or
+    # key ("M-J" is Alt+Shift+J), nor a bare letter the hint does not give (typed, "k" lands in the
+    # composer), nor a prompt that is the hint row, whose frame holds no command.
+    for bad in (box(["ctrl+k", "M-j"]), box(["C-", "M-j"]), box(["C-kk", "M-j"]),
+                box(["S-k", "M-j"]), box(["M-j", "C-k"]), box(["k", "M-j"]), box(["C-k", "M-J"]),
+                box(["K", "J"]), box(["j", "k"]),  # a letter where the hint spells chords
+                box(["k", "j"], ("Approve the command", "Manage workers")),
+                box(["a", "M-j"]),  # a bare letter the hint never gives Approve
+                box(["C-k", "M-j"], prompt="ctrl+k approve · alt+j manage")):
+        assert style(screen, bad) != "key"
+    assert style(quoting, box(["M-j", "C-k"])) != "key"
+    # A command line repeating the heading: which copy starts the notice is unknown.
+    echoed = screen.replace("exports/ferry_times.csv)",
+                            "exports/ferry_times.csv)\n ┃ worker needs approval for Bash")
+    assert style(echoed, box(["C-k", "M-j"])) != "key"
+    # A command quoting both keys: two rows could be the hint, so neither is.
+    both = screen.replace("exports/ferry_times.csv)", 'printf "ctrl+k manage · alt+j approve")')
+    assert style(both, box(["M-j", "C-k"], ("Manage", "Approve"))) != "key"
 
 
 def _auto_screen(message):
