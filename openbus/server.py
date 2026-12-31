@@ -75,6 +75,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
     )
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
     PlainTextResponse,
@@ -85,6 +86,7 @@ from fastapi.responses import (  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints  # noqa: E402
+from pydantic_core import to_json  # noqa: E402
 
 from . import (  # noqa: E402
     accounts,
@@ -971,6 +973,13 @@ def dismiss_restore(body: RestoreBody, request: Request):
     return {"ok": True}
 
 
+def _encoded(data) -> bytes:
+    """Compact UTF-8 JSON via pydantic_core (Rust), skipping FastAPI's Python
+    jsonable_encoder walk on large responses (/api/state, /api/digest, /api/history).
+    Non-finite floats serialize as JSON null rather than invalid NaN/Infinity tokens."""
+    return to_json(data, fallback=jsonable_encoder, inf_nan_mode="null")
+
+
 @app.get("/api/history")
 def get_history(window: str = "24h", lead: str | None = None, before: float | None = None):
     """`before` (epoch ms) ends the range there instead of now, so a client can page back."""
@@ -979,10 +988,11 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
         raise HTTPException(400, "before is a finite, non-negative time in epoch milliseconds")
     now = None if before is None else min(before / 1000, time.time())  # a future cutoff is now
     try:
-        return history.query(window, lead=lead, now=now)
+        data = history.query(window, lead=lead, now=now)
     except ValueError:
         raise HTTPException(400, "window and lead are all, or a count of hours or days "
                                  "(24h, 7d) up to 90 days") from None
+    return Response(_encoded(data), media_type="application/json")
 
 
 class GoalBody(BaseModel):
@@ -1174,7 +1184,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
-    return {
+    return Response(_encoded({
         "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
         # This machine first, then each peer and whether it answers; one machine: none.
         "machines": fleet.machines(host) if fleet else [],
@@ -1196,7 +1206,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
-    }
+    }), media_type="application/json")
 
 
 @app.get("/api/push/config")
@@ -1263,7 +1273,8 @@ def get_digest():
     the server-side event log on demand); this returns the whole picture in one shot:
     headline, activity, idle time,
     pending question, the LLM idle-summary, and the recent timestamped event history."""
-    return {"panes": app.state.watcher.digest()}
+    return Response(_encoded({"panes": app.state.watcher.digest()}),
+                    media_type="application/json")
 
 
 @app.get("/api/panes/{pane_id}/events")
