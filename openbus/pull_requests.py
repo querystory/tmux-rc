@@ -51,13 +51,14 @@ def facts(row: dict, git: dict | None) -> dict:
     def covers(r: dict) -> bool: return known and r["at"] >= git["wrote_at"]
     def behind(r: dict) -> int | None:  # the branch's own commits since, None when unknown
         return sum(at > r["at"] for at in git["own"]) if known else None
-    people, stands = {}, set()  # each other person's last decisive review, else their last
-    for r in reviews:  # comment; and whose came after the last commit
-        if not bot(r["who"]) and r["who"] != author and (
-                r["said"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
-                or r["who"] not in people):
-            people[r["who"]] = r["said"]
-            (stands.add if covers(r) else stands.discard)(r["who"])
+    decisive = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+    last_said = {}  # each reviewer's last decisive review, else last comment, as GitHub lists them
+    for r in reviews:
+        if r["who"] != author and (r["said"] in decisive
+                                   or last_said.get(r["who"], {}).get("said") not in decisive):
+            last_said[r["who"]] = r
+    people = {who: r["said"] for who, r in last_said.items() if not bot(who)}
+    stands = {who for who in people if covers(last_said[who])}  # whose came after the last commit
     # Anyone can write the marker: a round is its app's, or the author's own run of it.
     rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
     last = rounds[-1] if rounds else {"impact": None}
@@ -68,10 +69,14 @@ def facts(row: dict, git: dict | None) -> dict:
         "summary": summary(body := row.get("body", "") if row["state"] == "OPEN" else ""),
         "decided": decided(body), **row,
         "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
-        # Each approver: whether a commit is dated after it, None when that is unknown. The export
-        # has no reviewed commit, and a commit written before an approval may be pushed after it.
-        "approved": {who: None if not known else who not in stands
-                     for who, said in people.items() if said == "APPROVED"},
+        # GitHub's reviewer list, bots too: each one's last review, and whether they are asked
+        # (again). `older`: whether a commit is dated after it, None when unknown. The export has
+        # no reviewed commit, and a commit written before an approval may be pushed after it.
+        "reviewers": [{"login": "Copilot" if who == COPILOT else who, "state": r["said"],
+                       "older": None if not known else not covers(r), "asked": who in row["asked"]}
+                      for who, r in last_said.items()]
+                     + [{"login": who, "state": "REQUESTED", "older": None, "asked": True}
+                        for who in row["asked"] if who not in last_said],
         "people": people, "stands": stands, "reviewed": bool(rounds or copilot),
         # Where qs-review runs, only its latest round on these commits makes it clean: a Copilot
         # review of a fix the round never saw doesn't.
@@ -98,7 +103,7 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "approved": {}, "unlisted": True}
+            "at": "", "head": "", "since": 0, "people": {}, "reviewers": [], "unlisted": True}
 
 
 def changes(f: dict, *, asked: bool = False) -> list[str]:
@@ -387,8 +392,8 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
                     # A clone that can't be fetched may lack a push since.
-                    "approved": f["approved"] if read["stale"].get(key[0]) is None
-                    else dict.fromkeys(f["approved"]),
+                    "reviewers": f["reviewers"] if read["stale"].get(key[0]) is None
+                    else [{**r, "older": None} for r in f["reviewers"]],
                     "review": f.get("review"), "changes": changes(f, asked=True),
                     **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.

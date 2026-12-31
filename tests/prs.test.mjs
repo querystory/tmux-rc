@@ -30,9 +30,7 @@ test("a line counts every kind of change, so one of docs alone is not nothing", 
 
 test("the line shows only what there is to weigh", () => {
   const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "mixed"]].map(([name, word]) => ({ name, word }));
-  assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
-  assert.deepEqual(chips({ impact: null, flags: [] }), []);
-  assert.deepEqual(chips({ impact: null, flags: [], approved: { ana: false, bo: true, cy: null } }), ["Approved by ana", "bo approved an earlier version", "cy approved, version unchecked"]);
+  assert.deepEqual(chips({ review: {}, impact: { lines }, flags: ["Prompt changed"] }), [["More complex", "warn"], ["Can't be undone", "warn"], ["Prompt changed", ""]]);
 });
 
 test("a diff is text, and says what it leaves out", () => {
@@ -142,6 +140,8 @@ test("what is outstanding before a merge: open threads, the latest findings by l
   const clean = { state: "ready", why: "reviewed and clean", threads: 0, review: { qs: { behind: 0, fix: false, findings: [] }, copilot: null } };
   assert.deepEqual(issues(clean), []);
   assert.deepEqual(outstanding(clean).map(([, said]) => said), ["ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
+  assert.equal(outstanding({ ...clean, why: "approved by mara, ana" })[0][1], "No unresolved threads"); // the reviewer list says who approved
+  assert.deepEqual(issues({ ...clean, state: "call", why: "bo approved, version unchecked" }), ["call: bo approved, version unchecked"]); // still outstanding
   assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here"]);
   assert.deepEqual(issues({ ...pr, state: "fix", why: "conflicts with main" }, { fix: "Needs a fix" }).slice(0, 2), ["Needs a fix: conflicts with main", "4 unresolved threads"]);
   assert.deepEqual(issues({ ...clean, state: "fix", why: "4 unresolved threads", threads: 4, changes: ["ana"], review: { qs: { behind: 0, fix: true, findings: [] }, copilot: null } }),

@@ -1861,6 +1861,12 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-chips span { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 11.5px; line-height: 17px; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pr-row:has([aria-expanded="true"]) .pr-chips span { white-space: normal; overflow-wrap: anywhere; } /* opened, a long name or reason reads whole */
 .pr-chips .warn { border-color: var(--amber); color: var(--amber); } .pr-chips .good { color: var(--accent); } /* orange only for what needs the user */
+/* Its reviewers as GitHub lists them: the login in plain text, then the state's icon in GitHub's colour. */
+.pr-rv { display: inline-flex; align-items: center; color: var(--fg); font-size: 12.5px; overflow-wrap: anywhere; } /* each icon centred on its login */
+.pr-rv i { display: flex; margin-left: 3px; color: var(--muted); } .pr-rv i.good svg { width: 15px; height: 15px; stroke-width: 3; } /* an approval reads at a glance */
+.pr-rv small { display: none; margin-left: 4px; color: var(--muted); font-size: 11.5px; } :is(.pr-body, .pr-row:has([aria-expanded="true"])) .pr-rv small { display: inline; } /* opened, what an icon can't say */ .pr-rv i.good { color: var(--accent); } .pr-rv i.bad { color: var(--red); }
+.pr-chips .pr-rv { padding: 0 4px 0 0; border: 0; color: var(--fg); font-weight: 500; } .pr-row:has([aria-expanded="true"]) .pr-chips .pr-rv { display: none; } /* opened, the list above its checks says it */
+.pr-body .pr-rvs { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 @container (max-width: 320px) { .pr-row .pr-thumb { display: none; } }
 .pr-thumb { grid-column: 2; grid-row: 1 / 4; display: flex; gap: 3px; }
 .pr-thumb img { width: 28px; height: 44px; object-fit: cover; object-position: left top; border: 1px solid var(--line); border-radius: 4px; }
@@ -1884,7 +1890,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The page's lines (prs.js): a Ready one's session disc in its pill's place, a tick in select mode;
    its moves and session are in the opened line, so nothing takes width from the title. */
 .prs-view :is(.pr-do, .pr-from) { display: none; }
-.pr-sum { display: none; } .prs-view .pr-sum { display: block; grid-column: 1; line-height: 1.35; overflow-wrap: anywhere; } /* what the user will notice, under the title (the PR's opening sentence) */
+.pr-sum { display: none; } :is(.prs-view, :where(.pr-row:has([aria-expanded="true"]))) .pr-sum { display: block; grid-column: 1; line-height: 1.35; overflow-wrap: anywhere; } /* what the user will notice, under the title (the PR's opening sentence): always on the page, opened elsewhere */
 .prs-view .pr-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press selects */
 .pr-disc { position: relative; z-index: 1; flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; box-sizing: border-box; background: var(--surface); color: var(--muted); }
 .pr-disc > * { grid-area: 1 / 1; }
@@ -1913,22 +1919,23 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 .pr-confirm h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .pr-confirm button { width: 100%; min-height: 48px; margin-top: 8px; border-radius: 6px; font-weight: 600; }
 @container prs (min-width: 900px) {
-  .pr-head, .pr-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 96px 70px 70px 146px 60px 44px; gap: 0 12px; }
-  .pr-head { padding: 8px 0 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
-  .pr-head :is(:nth-child(3), :nth-child(4), :nth-child(5), :last-child) { text-align: right; }
+  .pr-head, .pr-row { display: grid; grid-template-columns: 76px 112px minmax(0, 1fr) repeat(3, 44px) 120px 60px 48px; gap: 0 10px; }
+  .pr-head { position: sticky; top: 62px; z-index: 2; padding: 8px 0 4px; border-bottom: 1px solid var(--line); background: var(--bg); box-shadow: 0 -8px 0 var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; } /* right under the search */
+  .pr-head :is(:nth-child(4), :nth-child(5), :nth-child(6), :last-child) { text-align: right; }
   .pr-row { min-height: 44px; padding: 3px 0; }
   .pr-meta { display: contents; }
   .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
   :is(.pr-s, .pr-disc) { grid-column: 1; justify-self: start; }
-  .pr-row .pr-name { grid-column: 2; } .prs-view .pr-sum { grid-row: 2; grid-column: 2 / 6; }
-  .pr-code { grid-column: 3; } .pr-tests { grid-column: 4; } .pr-docs { grid-column: 5; }
-  .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; grid-template-columns: 1fr 1fr; } /* + under +, − under − */
+  .pr-rvs.pr-wide { grid-column: 2; display: grid; justify-items: start; min-width: 0; white-space: normal; color: var(--muted); } :is(.pr-chips .pr-rv, .pr-body .pr-rvs) { display: none; } /* its own column */
+  .pr-row .pr-name { grid-column: 3; } .prs-view .pr-sum { grid-row: 2; grid-column: 3 / 7; }
+  .pr-code { grid-column: 4; } .pr-tests { grid-column: 5; } .pr-docs { grid-column: 6; }
+  .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; font-size: 12.5px; line-height: 1.3; } /* + over − */
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs, .pr-wait) { text-align: right; }
-  .pr-chips { grid-column: 6; } .pr-thumb { grid-column: 7; }
-  .pr-wait { grid-column: 8; }
-  .pr-row .pr-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3; }
-  .pr-body { padding-left: 96px; }
+  .pr-chips { grid-column: 7; } .pr-thumb { grid-column: 8; }
+  .pr-wait { grid-column: 9; }
+  .pr-row .pr-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; } /* whole */
+  .pr-body { padding-left: 86px; }
   /* With a mouse, a Ready line's tick beside its disc on hover starts select mode; there the tick stands alone. */
   @media (hover: hover) {
     .pr-row .pr-tick { justify-self: start; min-height: 0; margin-left: 30px; padding: 0; }
