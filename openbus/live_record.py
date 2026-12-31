@@ -24,7 +24,6 @@ import json
 import logging
 import os
 import queue
-import shutil
 import sys
 import threading
 import time
@@ -34,12 +33,9 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 MIC_RATE = 16000  # what web/m/live.js resamples the mic to
-KEEP = 30  # newest sessions kept...
-MAX_BYTES = 2 << 30  # ...within this many bytes, pruned when a session starts
 PICTURES_BYTES = 40 << 20  # of one Dive's pictures: some 400, then no more
 BACKLOG = 2000  # queued writes (~80 s of 40 ms frames) before a stuck disk drops the rest
-_active: set[Path] = set()  # folders still being written: never pruned
-_claiming = threading.Lock()  # a prune and a new folder's claim, one start at a time
+_claiming = threading.Lock()  # one new folder's claim at a time
 
 
 def root() -> Path:
@@ -65,18 +61,16 @@ class Recorder:
             self._put(lambda: self._claim(session))
 
     def _claim(self, session: str) -> None:
-        """Prune, then take the next free folder, one recorder at a time so neither can
-        prune the other's new folder or pick the same name."""
+        """Take the next free folder, one recorder at a time so two never pick the same
+        name. Every recording is kept: nothing here ever deletes one."""
         base = root()
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
         stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{session[:8]}"
         with _claiming:
-            _prune(base)
             n = 1
             while (folder := base / f"{stem}-{n}").exists():
                 n += 1
             folder.mkdir(mode=0o700)
-            _active.add(folder)
             self.folder = folder
 
     def _drain(self) -> None:
@@ -99,7 +93,6 @@ class Recorder:
                 f.close()
             except Exception:  # close the rest regardless
                 logger.warning("[live] closing a recording failed", exc_info=True)
-        _active.discard(self.folder)  # only now may a prune take it
 
     def _put(self, fn) -> None:
         if not self.on():
@@ -170,17 +163,6 @@ class Recorder:
         """Finish the files once the queued writes are done, without waiting for them."""
         self._put(None)
         self._stopped = True  # nothing after the end
-
-
-def _prune(base: Path) -> None:
-    """Keep the newest KEEP - 1 folders within MAX_BYTES, making room for the next one,
-    and never one still being written. Folder names start with a timestamp, so name order
-    is age order."""
-    total = 0
-    for i, d in enumerate(sorted((d for d in base.iterdir() if d.is_dir()), reverse=True)):
-        total += sum(f.stat().st_size for f in d.iterdir())
-        if (i >= KEEP - 1 or total > MAX_BYTES) and d not in _active:
-            shutil.rmtree(d, ignore_errors=True)
 
 
 def start(session: str, model) -> Recorder:
