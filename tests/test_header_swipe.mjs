@@ -9,7 +9,7 @@ const source = read("m/app.js");
 const block = cut(source, "let drag = null", "\nfor (const ") + cut(source, "let edge = null", "// Typing only rewrites");
 
 function app(overrides = {}) {
-  const handlers = new Map(), navigated = [], clicks = [], animations = [], cancelled = [], settled = [], els = {};
+  const handlers = new Map(), blocking = [], navigated = [], clicks = [], animations = [], cancelled = [], settled = [], els = {};
   let now = 1000;
   class Element {
     constructor(header = true) { this.header = header; this.scrollLeft = 0; this.parentNode = null; }
@@ -27,9 +27,11 @@ function app(overrides = {}) {
     performance: { now: () => now }, viewer: { open: false },
     document: { activeElement: null, querySelector: (sel) => drawer.open && sel.includes("dialog[open]") ? drawer : null }, standalone: () => false, history: { length: 1 },
     setTimeout: (fn) => { fn(); return 0; }, clearTimeout() {}, getComputedStyle: () => ({ transform: "none" }), DOMMatrix: class { m41 = 0; },
-    $: (id) => id === "pane-list" ? list : els[id] ??= { style: {}, click: () => { clicks.push(id); if (id === "menu-open") drawer.open = true; }, animate: (frames, options) => { animations.push({ id, frames, options }); return { cancel: () => cancelled.push(id) }; } },
+    $: (id) => id === "pane-list" ? list : els[id] ??= { style: {}, click: () => { clicks.push(id); if (id === "menu-open") drawer.open = true; }, animate: (frames, options) => { animations.push({ id, frames, options }); return { cancel: () => cancelled.push(id) }; }, addEventListener: (name, handler, options) => sandbox.on(name, handler, options, id) },
     navigate: (id, view) => { navigated.push([id, view]); sandbox.active = id; sandbox.dropGesture(); },
-    addEventListener: (name, handler) => handlers.set(name, [...handlers.get(name) || [], handler]),
+    // Where each cancelable touch listener sits: one on the window holds every scroll on iOS.
+    on: (name, handler, options, where) => { if (name.startsWith("touch") && options?.passive === false) blocking.push([name, where]); handlers.set(name, [...handlers.get(name) || [], handler]); },
+    addEventListener: (name, handler, options) => sandbox.on(name, handler, options, "window"),
     ...overrides,
   };
   vm.runInNewContext(`${block}; this.dropGesture = dropGesture;`, sandbox);
@@ -43,7 +45,7 @@ function app(overrides = {}) {
     return event;
   };
   const swipe = (dx, dy = 0, x = 200) => { emit("touchstart", x); emit("touchmove", x + dx, 50 + dy); return emit("touchend", x + dx, 50 + dy); };
-  return { sandbox, navigated, clicks, animations, cancelled, settled, drawer, emit, swipe, list, elsewhere: new Element(false), advance: (ms) => { now += ms; },
+  return { sandbox, blocking, navigated, clicks, animations, cancelled, settled, drawer, emit, swipe, list, elsewhere: new Element(false), advance: (ms) => { now += ms; },
     shifted: () => ["overview", "terminal"].map((id) => els[id].style.transform) };
 }
 // The same with its timers held: the test runs them.
@@ -51,6 +53,10 @@ function held() {
   const timers = new Map();
   return { timers, ...app({ setTimeout: (fn) => timers.set(timers.size + 1, fn) && timers.size, clearTimeout: (id) => timers.delete(id) }) };
 }
+
+test("only the pane's section, never the window, can hold a drag (the session list scrolls freely)", () => {
+  assert.deepEqual(app().blocking, [["touchmove", "detail"]]);
+});
 
 test("left and right follow rendered session order and keep the selected view", () => {
   const a = app();
