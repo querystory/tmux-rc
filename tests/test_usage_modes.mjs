@@ -97,6 +97,12 @@ test("a time has its day, and its date a week on; a window reads full or may fil
   assert.deepEqual([99.6, 100].map((pct) => [percent(pct), !!times({ pct, limit_at: at(17, 1), resets_at: at(22, 20) }, now).fill]), [[99, true], [100, false]]); // full, or may fill, never both
 });
 
+test("two full quotas of one account and window give their Move buttons apart keys", () => {
+  const el = {}, move = { dir: "~/.gemini-work", name: "Work" }, windows = [{ window: "5h", pct: 95, samples: [] }];
+  renderStrip(el, ["Gemini", "Claude"].map((family) => ({ provider: "antigravity", family, move, windows })));
+  assert.deepEqual([...el.innerHTML.matchAll(/data-window="([^"]*)"/g)].map((m) => m[1]), ["5h · Gemini", "5h · Claude"]);
+});
+
 test("a kept reading's age is said once for the strip, by the oldest", () => {
   const now = Date.now();
   assert.equal(staleUsage([{ as_of: now - 6 * 60e3 }, {}, { as_of: now - 20 * 60e3 }], now), '<small class="usage-stale">as of 20m ago</small>');
