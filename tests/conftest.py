@@ -13,6 +13,10 @@ import pytest
 from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
 from tests.helpers import close_panes, executable, listens, until
 
+# Commands fork as tests fake them, even where the developer turned the control client on;
+# tests/test_tmux_control.py turns it on for itself.
+os.environ["TMUXRC_TMUX_CONTROL"] = "0"
+
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
 if sys.platform == "linux":

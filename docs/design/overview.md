@@ -56,6 +56,31 @@ deferred it because:
 - ~1.5s latency is imperceptible for "is my agent done / blocked" — this is a
   glance-and-unblock tool, not a live terminal.
 
+By default each poll still forks a `tmux` client. At 200+ panes that (exec, client
+handshake, teardown) costs several times the capture itself, so with
+`TMUXRC_TMUX_CONTROL=1` reads that name
+their target can go over one long-lived control-mode client (`openbus/tmux_control.py`): still
+polling, still `capture-pane`, with the `%output` stream switched off, so no terminal
+emulator. It is an attached client, which is what kept control mode out before, so it only
+ever sits beside a person: without a size or the session's update-environment,
+on the session of the most recently active real terminal, and it leaves the moment any
+terminal detaches or switches session. It therefore never makes a session look attached
+that nobody is on, and `tmux attach`, `exit-unattached` and `destroy-unattached` behave as
+without it; the daemon discounts it wherever it asks whether a person is attached. Reads
+still fork with no terminal attached, when the terminal's session is not tmux's current
+one (attaching would make it so), while `exit-unattached` or `destroy-unattached` is on (a
+stalled daemon must not keep a server or session alive; a subscription tells the client if
+either turns on), while the client reconnects, for writes and for reads that would lean
+on an implicit "current" target (server-wide reads such as `list-sessions` or the server's
+pid use the connection), and for the focus check when sessions tie within a second (at most
+once a second). What stays visible: tmux lists the client among the session's, and a
+`client-attached` hook runs when it joins, and tmux can pick it as the "current client" of
+a command run outside tmux (tmux has no way to exclude an attached client from that
+choice), so a `switch-client` or status-line message from a script lands on it while the
+person's terminal sits idle. It cannot be read-only either: tmux checks that flag on the
+chosen client, and every `send-keys` from the command line failed while it was. That cost
+is why it is opt-in (`TMUXRC_TMUX_CONTROL=1`).
+
 Control-mode is the natural post-PoC upgrade; nothing in the state model or the HTTP
 API changes when we swap the watcher's input source.
 
