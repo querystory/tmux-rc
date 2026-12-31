@@ -296,12 +296,13 @@ class Board:
         if self.export.source:
             try:
                 self.export.look_up(set(tracked))
+                failed = self.export.failed
             except (OSError, ValueError, LookupError, TypeError) as e:  # gone, or changed
                 if not self.export.failed:  # it has said so
                     logger.warning("pull request export: %s", e)
-                self._failed = "the export can't be read"
-            else:
-                self._failed = "the export can't be read" if self.export.failed else ""
+                failed = True
+            self._failed = "" if not failed else "the Google sign-in has expired" \
+                if self.export.expired else "the export can't be read"
         on_panes, found, here = _refs(states), {}, self._running.result()
         self.clones.find(rows, {repo for repo, _ in tracked})
         on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in sorted(

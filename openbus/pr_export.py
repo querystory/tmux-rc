@@ -146,7 +146,7 @@ class Export:
         self.prs, self.newest, self.at = {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self.asked: set[tuple[str, int]] = set()
-        self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
+        self.old, self._failed = old, {}  # a bucket's file -> the error it can't be read for
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
         self._titles: tuple = (None, {})
@@ -191,6 +191,20 @@ class Export:
         """Whether what was read last is a copy from before."""
         return bool(self._failed)
 
+    @property
+    def expired(self) -> bool:
+        """Whether it failed because Google refused the sign-in it is read with (a lapsed login,
+        or one to sign in again): a refresh that won't work on retry, and whose answer, where it
+        has a code, is invalid_grant. By type and code, never wording: a token endpoint answering
+        with an HTML error page raises the same as a sign-in to redo, so that rare outage reads
+        as one too."""
+        if not (failed := list(self._failed.values())):  # a copy: another thread may clear one
+            return False
+        from google.auth.exceptions import RefreshError  # noqa: PLC0415 - only a bucket pays for it
+        return any(isinstance(e, RefreshError) and not e.retryable
+                   and next((a.get("error") for a in e.args[1:] if isinstance(a, dict)),
+                            "invalid_grant") == "invalid_grant" for e in failed)
+
     def _files(self, *names: str) -> tuple[Path, list[tuple]]:
         """The folder these files are in and each one's (when written, version)."""
         if self.source.startswith("gs://"):
@@ -209,12 +223,12 @@ class Export:
                 self._checked[name] = time.time()
                 self._failed.pop(name, None)
             except Exception as e:  # noqa: BLE001 - a lapsed login raises Google's own, no OSError
-                if str(e) != self._failed.get(name):  # once, not at each look while it lasts
+                if str(e) != str(self._failed.get(name)):  # once, not at each look while it lasts
                     logger.warning("pull request export: %s", e)
-                self._failed[name] = str(e)
+                self._failed[name] = e
                 self._http = None  # one signed in since is read afresh
         if name in self._failed and not (self.old and (self.cache / name).exists()):
-            raise OSError(self._failed[name])
+            raise OSError(str(self._failed[name])) from self._failed[name]
         return self._copied.get(name) or ((self.cache / name).stat().st_mtime, "")
 
     def _fetch(self, name: str, was: tuple | None) -> tuple:
