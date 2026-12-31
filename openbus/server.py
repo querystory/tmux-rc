@@ -2402,6 +2402,8 @@ def new_session(body: NewSessionBody, request: Request):
     # the session would not be called what was asked for; refuse rather than surprise.
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", body.name):
         refuse(422, "session names are 1-64 letters, digits, - and _")
+    if body.name.startswith(tmux.INTERNAL_SESSION_PREFIX):
+        refuse(422, f"{tmux.INTERNAL_SESSION_PREFIX}… names are tmux-ide's own, hidden here")
     entry = None if body.launcher is None else _configured(body.launcher, refuse)
     cwd = os.path.expanduser(body.cwd)
     if not (os.path.isabs(cwd) and os.path.isdir(cwd)):

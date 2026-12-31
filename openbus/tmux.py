@@ -50,6 +50,9 @@ _TITLE_ESCAPE_PAYLOAD = re.compile(r"^G[a-zA-Z]=[^,;]*(?:,[a-zA-Z]=[^,;]*)*;")
 # The name the user gave a pane from the phone (rename). A pane option, so it lives in
 # tmux with the pane: it survives a daemon restart and goes when the pane closes.
 NAME = "@tmuxrc-name"
+# Sessions another tool keeps for itself, never a user's: tmux-ide's chrome, app host and
+# per-viewer grouped views (github.com/wavyrai/tmux-ide). Hidden from every listing.
+INTERNAL_SESSION_PREFIX = "_tmux-ide-"
 # Format string for `list-panes -F`. Fields are tab-separated so pane titles /
 # commands containing spaces don't break parsing.
 # FLY002 is suppressed below: keep fields individually searchable and ordered to
@@ -753,14 +756,15 @@ def list_panes() -> list[Pane]:
     deliberate here: a grouped session is a real session with a real name, so
     `find_pane("gtm-1:0")` must resolve and `/api/windows` must accept `session=gtm-1`
     even when the deck files that pane under `gtm-0`. Callers that show panes to a human
-    want dedupe_grouped(); callers that RESOLVE a name want these rows."""
+    want dedupe_grouped(); callers that RESOLVE a name want these rows. Another tool's
+    internal sessions (INTERNAL_SESSION_PREFIX) are left out."""
     out = _run(["list-panes", "-a", "-F", _PANE_FMT])
     panes: list[Pane] = []
     for line in out.splitlines():
         if not line.strip():
             continue
         parts = line.split("\t")
-        if len(parts) != _PANE_FMT.count("\t") + 1:
+        if len(parts) != _PANE_FMT.count("\t") + 1 or parts[0].startswith(INTERNAL_SESSION_PREFIX):
             continue
         panes.append(Pane(*parts))
     return panes

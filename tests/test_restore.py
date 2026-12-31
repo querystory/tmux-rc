@@ -122,6 +122,43 @@ def test_dead_server_is_offered_and_a_live_one_is_not(server, tmp_path, monkeypa
     assert R.candidate(history) is None  # and an older loss never surfaces in its place
 
 
+def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
+        server, tmp_path, monkeypatch):
+    history = History(tmp_path / "h.db")
+
+    def before_this_release(*sessions, now):  # saved with tmux-ide's sessions in it too
+        server()
+        for name in sessions:
+            tmux("new-session", "-d", "-s", name, "-c", str(tmp_path))
+        with monkeypatch.context() as m:
+            m.setattr(R.tmux, "INTERNAL_SESSION_PREFIX", "\0")
+            R.Recorder(history).tick([], now=now)
+        saved = next(json.loads(p) for s, _, p in rows(history) if s == R.identity())
+        assert sorted(s["name"] for s in saved["sessions"]) == sorted(sessions)
+        stop()
+    before_this_release("older", now=500)
+    before_this_release("old", "_tmux-ide-chrome", now=1000)
+    before_this_release("_tmux-ide-chrome", now=1500)  # newer, and only tmux-ide's
+    server()  # a replacement: the user closes their session while tmux-ide keeps it up
+    tmux("new-session", "-d", "-s", "mine")
+    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
+    recorder = R.Recorder(history)
+    recorder.tick([], now=2000)
+    replacement = R.identity()
+
+    def saved():
+        return next(json.loads(p) for s, _, p in rows(history) if s == replacement)["sessions"]
+    assert [s["name"] for s in saved()] == ["mine"]
+    tmux("kill-pane", "-t", pane_of("mine:0"))  # our own test pane, on the private server
+    recorder.tick([], now=2000 + R.EVERY)
+    assert saved() == []  # the same server's row, replaced
+    stop()
+    found = R.candidate(history)  # the real loss, not hidden, and tmux-ide's never rebuilt
+    assert [s["name"] for s in found["sessions"]] == ["old"] and len(found["windows"]) == 1
+    assert R.consume(history, R.candidate(history)["server"], "dismissed")
+    assert R.candidate(history) is None  # neither the empty one nor the older loss
+
+
 def test_grouped_and_linked_windows_are_recorded_once(server, tmp_path):
     server()
     tmux("new-session", "-d", "-s", "a")
@@ -129,10 +166,13 @@ def test_grouped_and_linked_windows_are_recorded_once(server, tmp_path):
     tmux("new-session", "-d", "-s", "b", "-t", "a")  # grouped: shares a's windows
     tmux("new-session", "-d", "-s", "c")
     tmux("link-window", "-s", "a:3", "-t", "c:7")  # linked, no group
+    tmux("new-session", "-d", "-s", "_tmux-ide-view-v1-0a", "-t", "a")  # tmux-ide's: left out
+    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
     recorder = R.Recorder(History(tmp_path / "h.db"))
     recorder.tick([])
     snap = json.loads(rows(recorder.history)[0][2])
     sessions = {s["name"]: s for s in snap["sessions"]}
+    assert sessions.keys() == {"a", "b", "c"}
     assert sessions["b"]["group"] == "a" and not sessions["c"]["group"]
     shared = sessions["a"]["windows"][1]["id"]
     assert shared in {w["id"] for w in sessions["c"]["windows"]}
