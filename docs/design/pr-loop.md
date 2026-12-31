@@ -22,7 +22,7 @@ So the loop is a graph. Code does the plumbing deterministically, a model is cal
 at the two judgement nodes and must answer in a fixed JSON shape, gates stop the run with a
 reason, the state is on disk so a run can be resumed, and the last node is a human. The
 script never merges: on this repo that is only ever the user's explicit word (AGENTS.md,
-"Review before merge"), and the same holds for any repo it drives.
+"Review, PRs, and contributors"), and the same holds for any repo it drives.
 
 ## The graph
 
@@ -171,8 +171,8 @@ or a triage batch), and when it is spent the run goes to the human gate with wha
 
 ## How the integration rebuild hooks in
 
-On tmux-rc, a push to a PR is not live until `integration` is rebuilt (AGENTS.md, "The
-repo root is the live deploy"). That rebuild is a code node that belongs after `finish`
+On tmux-rc, a push to a PR is not live until `integration` is rebuilt (AGENTS.md, "Live
+root, integration, and worktrees"). That rebuild is a code node that belongs after `finish`
 whenever it pushed, and it follows the procedure exactly: in its own worktree, reset
 `integration` to `origin/main`, merge every open non-draft PR branch with the most
 conflict-prone last, resolve only mechanical conflicts and only in the merge commit, run
