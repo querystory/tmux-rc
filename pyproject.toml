@@ -62,6 +62,7 @@ packages = ["openbus"]
 "openbus/quick_read_prompt.txt" = "openbus/quick_read_prompt.txt"
 "openbus/agent_antigravity.txt" = "openbus/agent_antigravity.txt"
 "openbus/agent_freehand.txt" = "openbus/agent_freehand.txt"
+"openbus/agent_gemini.txt" = "openbus/agent_gemini.txt"
 # The phone UI lives at the repo root (web/) so the dev flow serves it in place, but the
 # server also needs it when tmux-rc is installed as a wheel (e.g. `uvx --from git+ssh://…
 # tmux-rc`). Bundle it inside the package as openbus/web/; server.py prefers the repo-root

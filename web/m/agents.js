@@ -6,7 +6,7 @@
 //   icon         its logo
 //   commands     the process names that prove a pane runs it; the first is what + launches
 //   resume       the command that opens its own session picker. With it a fresh pane's card is the
-//                welcome screen, with Resume where classify._empty_composer knows its input box
+//                welcome screen, with Resume while it is fresh (classify._ground_fresh)
 //   wheel        its fullscreen mode takes the mouse wheel (app.js, overscroll)
 //   multiVendor  runs any vendor's models, so its logo gets the running one's badge
 //   mention      a scratch note's "@name" may start it: a prompt is its last argument
