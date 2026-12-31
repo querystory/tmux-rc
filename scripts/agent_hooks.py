@@ -9,6 +9,7 @@ follows the docs as if they were enforced. `check` is how a host finds out.
 
   agent_hooks.py install   copy the guard to ~/.local/bin, merge missing hooks into settings
   agent_hooks.py check     report what this host lacks; exit 1 if anything (`make doctor`)
+  agent_hooks.py link      point Claude, Codex, Gemini, agy, opencode, omp, Freehand at AGENTS.md
 
 Settings are ~/.claude/settings.json plus $CLAUDE_CONFIG_DIR's, deduplicated through
 symlinks. A hook already present under any spelling of its command is left alone; a guard
@@ -20,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from openbus import accounts, animations, google_quota
@@ -50,11 +52,11 @@ def hook_dir(harness: str) -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
-def settings_files() -> list[Path]:
+def settings_files(name: str = "settings.json") -> list[Path]:
     dirs = [Path.home() / ".claude"]
     if env := os.environ.get("CLAUDE_CONFIG_DIR"):
         dirs.append(Path(env).expanduser())
-    return list(dict.fromkeys((d / "settings.json").resolve() for d in dirs))
+    return list(dict.fromkeys((d / name).resolve() for d in dirs))
 
 
 def load(path: Path) -> dict:
@@ -70,6 +72,101 @@ def missing(settings: dict, event: str, matcher: str | None, marker: str) -> lis
                 return []
             covered |= set(g["matcher"].split("|"))
     return [t for t in (matcher or "*").split("|") if t not in covered]
+
+
+# One instructions file every agent CLI reads (docs/deploy/previews.md). Claude reads CLAUDE.md,
+# so it gets an import line. Gemini CLI saves the user's "remember this" into the first
+# context.fileName in ~/.gemini, so the shared file sits beside GEMINI.md as AGENTS.md, listed
+# second; agy reads ~/.gemini/AGENTS.md as is.
+SHARED = Path.home() / ".config/agents/AGENTS.md"
+IMPORT = "@~/.config/agents/AGENTS.md"
+GEMINI = Path.home() / ".gemini"
+STARTER = ("# Instructions for every coding agent\n\nEvery agent CLI on this machine reads this "
+           "file. Keep standing rules here, and durable lessons here or in the repo's AGENTS.md.\n")
+
+
+def read(path: Path) -> str:
+    return path.read_text() if path.is_file() else ""
+
+
+def append_import(path: Path) -> None:
+    with path.open("a") as f:
+        f.write(f"\n{IMPORT}\n")
+
+
+def gemini_reads_agents(path: Path) -> None:
+    settings = load(path)
+    names = {"fileName": ["GEMINI.md", "AGENTS.md"]}
+    settings["context"] = {**(settings.get("context") or {}), **names}
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+
+
+def gemini_names() -> list | None:
+    """Gemini CLI's context.fileName, cleaned as Gemini does; None if unreadable or malformed."""
+    path = GEMINI / "settings.json"
+    try:
+        context = json.loads(path.read_text()).get("context")
+        names = None if context is None else context.get("fileName")
+    except FileNotFoundError:  # unset, unless a link to it dangles
+        if path.is_symlink():
+            return None
+        names = None
+    except (OSError, ValueError, AttributeError):
+        return None
+    names = [] if names is None else [names] if isinstance(names, str) else names
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        return None
+    names = (n.strip().strip("\ufeff").strip() for n in names)
+    return [os.path.normpath(n) for n in names if n]
+
+
+def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
+    """What `link` does for the CLIs installed here: (file, what, how); no how: in the way."""
+    home, env = Path.home(), os.environ.get
+    memory, agents = GEMINI / "GEMINI.md", GEMINI / "AGENTS.md"  # memories go to the first name
+    claude_md = home / ".claude/CLAUDE.md"  # opencode's fallback unless these switch it off
+    off = {"true", "1", "yes", "y", "on"}
+    fallback = not any((env(f"OPENCODE_DISABLE_CLAUDE_CODE{s}") or "").lower() in off
+                       for s in ("", "_PROMPT"))
+    paths = {"codex": Path(env("CODEX_HOME") or home / ".codex") / "AGENTS.md",
+             "opencode": hook_dir("opencode") / "opencode/AGENTS.md",
+             "omp": home / ".omp/agent/AGENTS.md", "freehand": hook_dir("freehand") / "AGENTS.md",
+             "gemini": agents, "agy": agents}
+    todo = [] if SHARED.is_file() else [(SHARED, "create", lambda p: p.write_text(STARTER))]
+    gemini = shutil.which("gemini")
+    names = gemini_names() if gemini else []
+    default = names is not None and names[:1] in ([], ["GEMINI.md"])
+    free = not (agents.exists() or agents.is_symlink())  # so setup would link it
+    into = {SHARED.resolve(), *([agents.resolve()] if free else [])}  # the shared rules, or soon
+    safe = default and memory.resolve() not in into
+    for path in dict.fromkeys(p for cli, p in paths.items() if shutil.which(cli)):
+        if path.is_symlink() or path.exists():
+            if path.resolve() != SHARED.resolve():
+                todo.append((path, f"move what it says into {SHARED}, delete it, rerun", None))
+        elif path == paths["opencode"] and fallback and set(read(claude_md).split()) - {IMPORT}:
+            todo.append((path, (f"opencode reads {claude_md} now: move all but its import line "
+                                f"into {SHARED}"), None))
+        elif path != agents or safe:
+            todo.append((path, f"link to {SHARED}", lambda p: p.symlink_to(SHARED)))
+    if shutil.which("claude"):
+        todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
+                 if f != SHARED.resolve() and IMPORT not in read(f).split()]
+    for m in [memory] if default else [memory, agents]:  # where Gemini may save memories
+        if m.is_symlink() and m.resolve() in into:
+            todo.append((m, "Gemini may save memories into every agent's rules: unlink", None))
+    if gemini and not (default and "AGENTS.md" in names):
+        todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",
+                     gemini_reads_agents if names == [] else None))
+    return todo
+
+
+def link() -> int:
+    for path, what, how in instructions():
+        if how:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            how(path)
+        print(f"{'done    ' if how else 'skipped '} {path}: {what}")
+    return 0
 
 
 def install() -> int:
@@ -125,6 +222,8 @@ def check() -> int:
     if not unit_is("is-enabled", "tmux-rc-digest.timer"):
         print("optional: tmux-rc-digest.timer is not enabled (make install-digest; needs gh "
               "signed in, docs/getting-started.md)")
+    for path, what, how in instructions():
+        print(f"optional: {path}: {what}{' (make link-instructions)' if how else ''}")
     for p in problems:
         print(f"MISSING  {p}")
     # Advice, not a missing setup step, so it fails nothing (docs/agent-setup.md, agy).
@@ -147,6 +246,7 @@ def check() -> int:
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in {"install", "check"}:
+    commands = {"install": install, "check": check, "link": link}
+    if cmd not in commands:
         sys.exit(__doc__)
-    sys.exit(install() if cmd == "install" else check())
+    sys.exit(commands[cmd]())
