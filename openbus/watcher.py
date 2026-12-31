@@ -25,7 +25,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, stale, tmux, transcript
+from . import control, fit, stale, tmux, transcript
 from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
@@ -60,11 +60,9 @@ CONFIRM_SECONDS = 1.2
 MAX_PRS_PER_PANE = 64  # retain recent evidence, bound state/Live payloads
 REPOSITORY_REFRESH_SECONDS = 300.0  # origin rarely changes; cd to a new cwd resolves at once
 MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
-# Between full ticks, re-check ONLY the focused pane id this often (one cheap tmux call,
-# no capture/LLM) so a pane switch reflects on the phone near-instantly (see _loop). 0.1s
-# is the perceived floor for "instant" switching; the cost is one local `display-message`
-# subprocess per interval (negligible). A true event-driven source (tmux control mode,
-# `tmux -C`) would remove the poll entirely — see docs/design/control-mode-watcher.md.
+# Without control mode (openbus/control.py), re-check ONLY the focused pane id this often
+# between full ticks (one cheap tmux call, no capture/LLM) so a pane switch reflects on the
+# phone near-instantly (see _loop). With it, tmux reports focus moves and nothing polls.
 FAST_POLL = 0.1
 # Input re-reads its pane this long after the send, so the capture sees the app's redraw
 # rather than the screen the key was typed on (request_reparse).
@@ -510,6 +508,11 @@ class Watcher:
         )
         self._booted: bool = False  # set once tmux inventory has been published
         self._task: asyncio.Task | None = None
+        self._control: control.Control | None = None  # the running loop's, from start()
+        self._focus: str | None = None  # the latest focused pane read, as _read_focus keeps it
+        self._focus_read = 0  # ...and which read (counted by _focus_reads) it came from
+        self._focus_reads = 0
+        self._competing = False  # terminals attached to more than one session (_tick)
         # Input-driven reparse: request_reparse() adds pane ids here and wakes the loop
         # so a submitted answer/keypress re-parses within a capture, not a poll interval.
         self._force_parse: set[str] = set()
@@ -582,6 +585,7 @@ class Watcher:
         # The stale clock starts now, not at the first tick's end: a boot tick that hangs
         # is the stall the phone most needs to see, and it used to read as healthy.
         self._last_tick = time.time()
+        self._control = control.Control(self._check_active_fast)
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -589,6 +593,8 @@ class Watcher:
         stale.close()
         self._pool.shutdown(wait=False)  # queued panes drain: the tick waits on each
         self._inputs.shutdown(wait=False)
+        if self._control:
+            self._control.close()
         if self._task:
             self._task.cancel()
 
@@ -700,47 +706,66 @@ class Watcher:
                 self._collection_failed = True
                 logger.warning("watcher tick failed", exc_info=True)
             self._last_tick = time.time()
-            # Between full ticks, poll ONLY the active pane id on a fast cadence — a single
-            # cheap tmux call, no capture/LLM. A pane switch is the thing the user notices
-            # most (they just moved), so reflecting it in ≤FAST_POLL instead of up to
-            # POLL_SECONDS makes the phone feel instant. A full tick still runs every
+            # A pane switch is the thing the user notices most (they just moved). Control mode
+            # reports it the moment it happens; without, poll ONLY the active pane id between
+            # full ticks — a single cheap tmux call, no capture/LLM — so it shows in
+            # ≤FAST_POLL instead of up to POLL_SECONDS. A full tick still runs every
             # POLL_SECONDS (or on a request_reparse wake) for content/activity.
             deadline = time.monotonic() + POLL_SECONDS
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
+                polled = self._competing or not (self._control and self._control.live)
+                wait = min(FAST_POLL, remaining) if polled else remaining
                 try:
-                    await asyncio.wait_for(self._wake.wait(), timeout=min(FAST_POLL, remaining))
+                    await asyncio.wait_for(self._wake.wait(), timeout=wait)
                     self._wake.clear()  # a request_reparse wake — do a full tick now
                     break
                 except TimeoutError:
                     # Fast slice elapsed with no wake: cheap active-pane check, then keep
                     # slicing until the full-tick deadline.
+                    if not polled:
+                        break
                     try:
                         await asyncio.to_thread(self._check_active_fast)
                     except Exception:  # a bad fast check must not kill the loop
                         logger.debug("fast active-pane check failed", exc_info=True)
 
     def _check_active_fast(self) -> None:
-        """Cheap between-ticks check (worker thread): if tmux's focused pane changed,
-        flip tmux_active on the CACHED states and bump the version so the /api/state hold
-        returns immediately — no capture, no LLM. The next full tick reconciles anyway."""
+        """Cheap check (a worker thread, or control mode's on a focus move): if tmux's focused
+        pane changed, flip tmux_active on the CACHED states and bump the version so the
+        /api/state hold returns immediately — no capture, no LLM. The next full tick
+        reconciles anyway."""
         if not self.states:
             return
-        focused = tmux.active_pane_id()
+        focused = self._read_focus()
         # None means a transient tmux error (not "no pane focused") — don't treat it as a
         # real focus change, or we'd clear tmux_active on every card and bump the version,
         # briefly dropping the UI's active selection. The next full tick reconciles.
         if focused is None:
             return
         with self._publish_lock:  # against drop_panes publishing a smaller deck meanwhile
+            focused = self._focus  # a read begun later may have landed meanwhile
             cur = next((s.get("pane_id") for s in self.states if s.get("tmux_active")), None)
             if focused == cur:
                 return
             for s in self.states:
                 s["tmux_active"] = s.get("pane_id") == focused
             self._bump_state_if_changed(self.states)
+
+    def _read_focus(self) -> str | None:
+        """tmux's focused pane, kept as the one every publish marks unless a read begun later
+        has landed first: control mode's focus check runs beside the tick, and a tick that read
+        focus before a switch must not publish it after the check showed the switch."""
+        with self._publish_lock:
+            self._focus_reads += 1
+            n = self._focus_reads
+        focused = tmux.active_pane_id()
+        with self._publish_lock:
+            if focused is not None and n > self._focus_read:
+                self._focus, self._focus_read = focused, n
+        return focused
 
     def request_reparse(self, pane_id: str) -> None:
         """Re-parse `pane_id` because input (a submitted answer, a sent key) changed it:
@@ -1116,12 +1141,18 @@ class Watcher:
                     self.target,
                 )
             panes = [p] if p else []
+            rows = tmux.list_panes() if p else []
             if p:  # every session's row for it: an attached group sibling counts too
-                fit.release_attached([r for r in tmux.list_panes() if r.id == p.id])
+                fit.release_attached([r for r in rows if r.id == p.id])
         else:
             rows, obs_seq = self._list_panes_with_seq()
             fit.release_attached(rows)  # every session's rows: any attached one counts
             panes = tmux.dedupe_grouped(rows)
+        if self._control:
+            self._control.watch(panes)
+            # Terminals on two sessions (group members too) compete for focus by who typed
+            # last, which no notification reports: then focus is polled even so.
+            self._competing = len({r.session for r in rows if r.is_attached}) > 1
         if history_server and self._checkpoints is None:
             self._load_checkpoints(history_server, None if self.target else panes)
         self._server = server
@@ -1166,7 +1197,7 @@ class Watcher:
         states = []
         if prepublish:
             # Never seed the parse cache with these placeholders.
-            focused = tmux.active_pane_id()
+            self._read_focus()  # every publish marks it
             shown = {s.get("pane_id"): s for s in self.states}
             for p in panes:
                 # A pane already classified keeps its last state here, so republishing
@@ -1184,7 +1215,6 @@ class Watcher:
                 s = {"pane_id": p.id, **(dict(prior) if prior else
                                          {"tool": _host_tool(p) or "unknown", "activity": "unknown",
                                           "prs": [], "last_activity_at": _activity_ts(p)})}
-                s["tmux_active"] = p.id == focused
                 _stamp_identity(s, p)
                 states.append(s)
             self._publish_states(states, record_history=False)
@@ -1269,14 +1299,11 @@ class Watcher:
                         unread.add(p.id)
                     states[index] = s
                     if prepublish:
-                        s["tmux_active"] = p.id == focused
                         self._finish(s, p)  # a restored name shows from the first publish
                         self._publish_states(states, record_history=False)
-                # Mark the pane tmux currently has focused, so the phone can default its
-                # selection to the pane the user is actually on (not just the top-sorted one).
-                focused = tmux.active_pane_id()
-                for s in states:
-                    s["tmux_active"] = s.get("pane_id") == focused
+                # The pane tmux currently has focused, which the publish marks, so the phone can
+                # default its selection to the pane the user is actually on.
+                self._read_focus()
                 # One-time scrollback bootstrap (staggered), then merge its products into the
                 # outgoing states. Every state also advertises events_seq (monotonic append
                 # counter, not length — see _events_seq) so the client knows when to
@@ -1378,6 +1405,8 @@ class Watcher:
                            for s in states]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
+                # The latest read (_read_focus), whoever made it; none yet marks none.
+                s["tmux_active"] = s.get("pane_id") == self._focus
             self._booted = True
             self._bump_state_if_changed(self.states)
         # Progressive UI publication mixes old and newly parsed pane states. Only
@@ -2077,12 +2106,14 @@ class Watcher:
         - We hold a valid, confirmed, parsed card with a frame and snapshot.
         - No forced reparse (`_forced_this_tick` / `since` newer than the capture that
           was actually parsed) and no pending fit resize.
-        - `window_activity`, geometry (`width`, `height`), `in_mode` and `dead` all match.
-        - Both `now > activity + 2` and `prev_cap_at > activity + 1`, plus
-          `0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS`: tmux tracks `window_activity`
-          at 1-second resolution (requiring the prior capture to have started after
-          `activity + 1` catches same-second bursts), and periodic reconciliation catches
-          out-of-band terminal resets (`tmux send-keys -R`).
+        - Geometry (`width`, `height`), `in_mode` and `dead` all match.
+        - The pane printed nothing since the last capture began, as its session's control
+          client reports. Without one, tmux's activity clock stands in: `window_activity`
+          unchanged, `now > activity + 2` and `prev_cap_at > activity + 1` (it has 1-second
+          resolution; the prior capture starting after `activity + 1` catches same-second
+          bursts). It is the window's, so a busy sibling pane recaptures this one too.
+        - `0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS`: periodic reconciliation
+          catches out-of-band terminal resets (`tmux send-keys -R`), which print nothing.
         - Previously confirmed not at a password prompt (`prev_secret_ok`, so a failed
           check retries), and the tty's `quiet` state is readable (when `tty` is set) and
           unchanged — probed only after cheap in-memory checks pass so active panes are
@@ -2109,16 +2140,16 @@ class Watcher:
         ):
             return None
         prev_key, prev_cap_at, prev_quiet, prev_secret_ok, prev_text = prev
-        act_ts = float(cap_key[0])
+        silent = self._control and self._control.silent_since(pane.session, pane.id, prev_cap_at)
+        if silent is None:
+            act_ts = float(cap_key[0])
+            silent = cap_key[0] == prev_key[0] and now > act_ts + 2.0 and prev_cap_at > act_ts + 1.0
         if (
-            cap_key != prev_key
+            not silent
+            or cap_key[1:] != prev_key[1:]
             or not prev_secret_ok
             or cached.get("secret")
-            or not (
-                0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
-                and now > act_ts + 2.0
-                and prev_cap_at > act_ts + 1.0
-            )
+            or not 0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
         ):
             return None
         tty = getattr(pane, "tty", "")
