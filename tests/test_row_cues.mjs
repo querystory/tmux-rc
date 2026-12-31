@@ -57,6 +57,18 @@ test("a row says its state, session and account once, each where there are sever
       assert.deepEqual(await page.locator("#acct-filter .acct-opt", { hasText: name }).locator(".acct-dot").evaluate(look), drawn);
       const [codex] = await page.locator("#acct-filter .acct-opt", { hasText: "Codex" }).locator(".acct-dot").evaluate(look);
       assert.equal(codex, "rgba(0, 0, 0, 0)"); // its rows have no dot to explain
+      // Clear filters heads the sheet, inside it and in view as it opens, and only with a filter on.
+      const clear = page.locator("#side-filter-picker .menu-clear"), summary = page.locator("#side-filter-picker summary");
+      const reopen = async () => { await page.keyboard.press("Escape"); await summary.click(); };
+      assert.equal(await clear.isVisible(), false);
+      await page.click('#side-filter-picker [data-v="blocked"]');
+      await reopen();
+      assert.equal(await page.locator("#side-filter-picker .acct-opt").first().textContent(), "Clear filters");
+      assert.ok(await clear.evaluate((el) => { const r = el.getBoundingClientRect(), m = el.parentElement.getBoundingClientRect(); return r.height > 0 && r.top >= m.top && r.bottom <= innerHeight; }));
+      await clear.dispatchEvent("click");
+      assert.equal(await summary.getAttribute("data-n"), "");
+      await reopen();
+      assert.equal(await clear.isVisible(), false);
       await page.keyboard.press("Escape");
 
       // Needs you: the question's full width, and Reply beside Snooze.
