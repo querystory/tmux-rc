@@ -14,7 +14,7 @@ import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } f
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { liveLists } from "/m/live-lists.js";
-import { tmuxKey, inputQueue } from "/m/keys.js";
+import { tmuxKey, inputQueue, deskKey } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
@@ -2889,8 +2889,23 @@ const keysOn = modeSwitch("key-mode", "tmuxrc-key-passthrough", (on) => {
   $("terminal").classList.toggle("keys-live", on);
   html($("key-mode"), `${licon("keyboard", 16)}${on ? "Keys" : "Keys off"}`);
   return on
-    ? "Keys on: with the terminal focused, typing, Esc, Tab, arrows and Ctrl keys go to the pane; F6 leaves the terminal. Click to keep them in the browser."
-    : "Keys off: the browser keeps its keys. Click to send keystrokes to the pane while the terminal is focused.";
+    ? "Keys on: with the terminal focused, typing, Esc, Tab, arrows and Ctrl keys go to the pane; F6 leaves the terminal. Elsewhere, N opens the next pane that needs you, 1-9 pick its answer, Space shows the latest output. Click to keep them in the browser."
+    : "Keys off: the browser keeps its keys, N, 1-9 and Space included. Click to send keystrokes to the pane while the terminal is focused.";
+});
+// Desk shortcuts (keys.js deskKey) outside the terminal, in the wide layout with Keys on (the
+// switch turns single-key shortcuts off, as WCAG 2.1.4 asks; it sits on a pane's terminal and
+// holds everywhere, so N works from the dashboard too). A key presses only a button the user
+// can see, as a tap would hit it: one folded away, scrolled off, covered or inert is left alone,
+// and N likewise while the full-screen graph has the sidebar inert.
+document.addEventListener("keydown", (e) => {
+  const key = keysOn() && WIDE.matches && !document.querySelector("dialog:modal") && deskKey(e);
+  if (!key) return;
+  const ids = renderSidebar.needs(), at = ids.indexOf(active) + 1; // the sidebar's own order and filters; the list wraps
+  const next = [...ids.slice(at), ...ids.slice(0, at)].map((id) => panes.find((p) => p.pane_id === id)).find((p) => p && asks(p) && !p.ending);
+  const button = key.next ? null : key.latest ? $("tail") : $("options").children[key.answer], box = button?.getBoundingClientRect();
+  if (key.next ? !next || $("side-list").closest("[inert]") : !button?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return; // hit-testing skips inert nodes too
+  e.preventDefault();
+  if (key.next) navigate(next.pane_id); else button.click(); // a greyed answer says why, as a tap does
 });
 $("key-mode").addEventListener("click", () => { if (keysOn()) $("terminal-scroll").focus(); });
 // Not sendKeys: a keystroke must not hold the global `sending` lock (which locks the
