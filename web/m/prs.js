@@ -19,10 +19,10 @@ export function within(prs) {
 const read = (p) => total(p.size)?.reduce((a, b) => a + b) ?? 1e9;
 export const SORTS = { latest: ["Latest touched", (a, b) => b.since - a.since], waiting: ["Waiting longest", (a, b) => a.since - b.since], smallest: ["Smallest first", (a, b) => read(a) - read(b)] };
 const SORT_KEY = "tmuxrc-prs-sort";
-// Those a search finds: by number when it is one (#82 is 82, 820 and up, 82 itself first), else
+// Those a search finds: by number when it is one (#82, or PR 82, is 82, 820 and up, 82 itself first), else
 // each of its words in the title, the repository, the link or the session's name.
 export function find(prs, query, session = () => "") {
-  const number = query.trim().match(/^#?(\d+)$/)?.[1];
+  const number = query.trim().match(/^(?:PR\s*)?#?(\d+)$/i)?.[1];
   if (number) return prs.filter((p) => String(p.number).startsWith(number)).sort((a, b) => (b.number === +number) - (a.number === +number));
   return prs.filter((p) => hasWords(`${p.title} ${p.repo}#${p.number} ${p.url} ${session(p)}`, query));
 }

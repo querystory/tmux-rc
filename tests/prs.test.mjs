@@ -49,7 +49,7 @@ test("a search is by number, or by words in what the line says", () => {
   const prs = [[682, "Drop 82 lines"], [820, "Scratch publish"], [82, "Old one"]].map(([number, title]) => ({ number, title, repo: "example-org/shop-api", url: `https://github.com/example-org/shop-api/pull/${number}` }));
   const found = (query) => find(prs, query, (p) => p.number === 820 ? "hosted pages" : "").map((p) => p.number);
   assert.deepEqual(found("82"), [82, 820]);
-  assert.deepEqual(found("#820"), [820]);
+  for (const query of ["#820", "PR 820", "pr #820"]) assert.deepEqual(found(query), [820]);
   assert.deepEqual(found(prs[0].url), [682]);
   assert.deepEqual(found(" PUBLISH hosted "), [820]);
   assert.deepEqual(found("nothing"), []);
