@@ -183,27 +183,82 @@ def test_confirmed_absent_server_records_empty_inventory(tmp_path, monkeypatch):
     assert history.query()["samples"][-1]["n"] == [0, 0, 0, 0, 0, 0, 0]
 
 
-def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
+def _start_app(monkeypatch, history):
+    """Run the app's startup and shutdown with `history` standing in for History, and
+    return the app's history once started."""
     import asyncio
 
     from openbus import server
 
-    def foreign(_path):
-        raise ValueError("host mismatch")
-
     async def stop(_self):
         pass
 
-    monkeypatch.setattr(server, "History", foreign)
+    for name in ("TMUXRC_MENTIONS_DIR", "TMUXRC_PEERS"):  # live tmux, real peers
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(server, "History", history)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)
     monkeypatch.setattr(server.Watcher, "stop", stop)
     monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux
+    monkeypatch.setattr(server, "_scratch_dir", None)  # nor the dev's live previews
 
     async def check():
         async with server.lifespan(server.app):
-            assert server.app.state.history is None
+            return server.app.state.history
 
-    asyncio.run(check())
+    return asyncio.run(check())
+
+
+def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
+    def foreign(_path):
+        raise ValueError("host mismatch")
+
+    assert _start_app(monkeypatch, foreign) is None
+
+
+def test_the_suite_never_opens_the_live_state_dir(monkeypatch, tmp_path):
+    """conftest points the state dir at this test's own: the app started here must not
+    open the live daemon's history (a newer schema would lock that daemon out of it)."""
+    from openbus import accounts, history, push, scratch, server
+
+    for path in (history.default_path(), accounts.store_path(), push.default_path(),
+                 scratch.BINDINGS, server.app.state.nudge.store):
+        assert path.is_relative_to(tmp_path), path
+    opened = []  # what startup hands History, recorded rather than opened
+    _start_app(monkeypatch, opened.append)
+    assert len(opened) == 1
+    assert opened[0].is_relative_to(tmp_path), opened
+
+
+def test_importing_the_suite_never_reaches_the_live_state_dir(tmp_path):
+    """The server's import loads .env and reads Scratch's saved gallery, all before a fixture
+    runs: conftest must already have moved the state dir, and a database configured in .env
+    must not replace the suite's (a fresh process, so the import really happens)."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    (tmp_path / "scratch").mkdir()
+    env = tmp_path / ".env"
+    env.write_text(f"TMUXRC_HISTORY_DB={tmp_path / 'live.sqlite3'}\n"
+                   f"TMUXRC_SCRATCH_DIR={tmp_path / 'scratch'}\n")
+    loaded = subprocess.run([sys.executable, "-c", f"""
+import json
+from openbus import config
+config.dotenv_path = lambda: config.Path({str(env)!r})
+import tests.conftest
+from openbus import history, scratch, server
+print(json.dumps([server._scratch_dir, *map(str, (  # the first shows .env was read
+    history.default_path(), scratch.BINDINGS, server.app.state.nudge.store, server._saved))]))
+"""], check=True, timeout=60, capture_output=True, text=True,
+        cwd=Path(__file__).parents[1],
+        env={k: v for k, v in os.environ.items()  # a dev's shell: nothing set, a home of its own
+             if k not in {"PYTHON_DOTENV_DISABLED", "XDG_STATE_HOME", "TMUXRC_HISTORY_DB",
+                          "TMUXRC_SCRATCH_DIR"}} | {"HOME": str(tmp_path)})
+    scratch_dir, *paths = json.loads(loaded.stdout.splitlines()[-1])
+    assert scratch_dir == str(tmp_path / "scratch")
+    assert not [p for p in paths if Path(p).is_relative_to(tmp_path)], paths
 
 
 def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
