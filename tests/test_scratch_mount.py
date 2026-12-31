@@ -77,7 +77,8 @@ before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
           and 'data-name="viewed"' in c.get("/scratch/?archived").text))
-# the app's search still finds it, at the archive's link
+# the app's search still finds it, at the archive's link, and waits for no drawing
+drawing, server._redraw = server._redraw, None
 print(int({"viewed": ".archive/viewed/", "sub": "sub/"}.items() <= {
     p["href"].split("/")[-2]: p["href"] for p in c.get("/api/scratch").json()}.items()))
 # and finds the rest when the archive is no folder
@@ -85,6 +86,7 @@ shelf = root / ".archive"
 shelf.rename(root / ".kept")
 shelf.write_text("")
 print(c.get("/api/scratch").status_code)
+server._redraw = drawing
 shelf.unlink()
 (root / ".kept").rename(shelf)
 print(c.get("/scratch/viewed/").status_code, c.get("/scratch/.archive/viewed/").status_code)
