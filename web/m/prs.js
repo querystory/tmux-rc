@@ -105,11 +105,10 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   const merge = (p) => `merge ${p.url}`;
   // With anything outstanding (pr-entry's list, drawn above the button) Merge becomes Merge anyway,
-  // which says what the user saw and overrides, so its session doesn't stop on it; not where GitHub can't merge as is,
+  // which sends the same plain merge; not where GitHub can't merge as is,
   // nor while GitHub and the clone are on two heads, as what it lists may be of the other.
   const anyway = (p) => !p.pushed && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
-  const override = (p) => `${merge(p)} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
-  const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : p.people.length ? ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`] : null; // with no review yet, its move is Merge anyway
+  const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `resolve the review threads on ${p.url}`] : p.people.length ? ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`] : null; // with no review yet, its move is Merge anyway
   // Not while the user holds it: nothing asks to merge a held PR until it is released.
   const anywayButton = (p) => anyway(p) && !p.held ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
   const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anywayButton(p)}`;
@@ -119,7 +118,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   const ask = (p, to, here, act) => {
     const over = act?.dataset.act === "anyway", entry = act?.closest(".pr-entry");
     if (over && entry && !entry.querySelector(".pr-body")) return entry.querySelector("[data-pr-open]").click();
-    send(to, over ? override(p) : move(p)[1], p.state === "ready" || over ? p.repo : "", here);
+    send(to, over ? merge(p) : move(p)[1], p.state === "ready" || over ? p.repo : "", here);
   };
   // A Ready line's Not yet and Later, with the hold that stands on it and the form that makes one.
   function holds(p) {
@@ -195,7 +194,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     go.hidden = !going.length;
     go.onclick = async () => {
       $("dialog").close(); stop();
-      for (const [live, p] of going) await deliver(live, anyway(p) ? override(p) : merge(p)); // to the pane shown, which deliver checks is still it; one at a time
+      for (const [live, p] of going) await deliver(live, merge(p)); // to the pane shown, which deliver checks is still it; one at a time
     };
     $("dialog").showModal();
   }

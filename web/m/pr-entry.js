@@ -54,9 +54,9 @@ export function plainPr({ href, open, text, state }, change, diffs) {
 }
 
 // What stands between a PR and a clean merge, as [outstanding, said] lines: one source for the
-// list above its Merge, the button's look and what an override says. Null where the export knows
-// nothing of it. The export counts open threads but names only the latest qs-review round's
-// findings, and has no CI; asked of GitHub (pr_github.py) it is there.
+// list above its Merge, the button's look and the batch confirm's warnings (the merge sent stays
+// plain). Null where the export knows nothing of it. The export counts open threads but names
+// only the latest qs-review round's findings, and has no CI; asked of GitHub (pr_github.py) it is there.
 const CI = { passed: [false, "CI passed"], failed: [true, "A CI check failed"], running: [true, "CI is still running"], none: [false, "No CI checks on the latest commit"], unread: [false, "CI: couldn't be read"] };
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
 export function outstanding({ state, why, threads, review, ci, changes = [] }, words = {}) {

@@ -237,8 +237,8 @@ merge: its state and why, the open threads, what the latest qs-review round foun
 by level, opening on its text and a link to its thread), and how many of the branch's own
 commits qs-review and Copilot have not seen. With anything outstanding, Merge becomes an amber
 **Merge anyway**: on a shut line it first opens the line, where it then stands under the list
-(in a pane's list too, so the warnings are read before the tap that drafts it), and its message
-to the session names what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
+(in a pane's list too, so the warnings are read before the tap that drafts it), and it sends the
+same plain `merge <link>`: the user has decided, so the agent has nothing to weigh. It stays tappable rather than
 disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
 not Ready get it too, as that is where an override is needed. There is none for a draft or a
 pull request with conflicts, which GitHub can't merge as they are, nor while GitHub and the clone
@@ -262,8 +262,7 @@ An earlier proposal had every pull request owned by a session. What still holds 
   to a live pane, or **Adopt** it in a new session on its branch.
 - **No roll-call.** Asking every pane "who owns which PRs?" interrupts working agents and returns
   text nobody can check, when the watcher already knows.
-- **The session that merges** is sent just `merge <link>` (Merge anyway adds what the user saw
-  outstanding), so the agent merges with no conditions to check. With a merge queue it passes no strategy
+- **The session that merges** is sent just `merge <link>`, Merge anyway included, so the agent merges with no conditions to check. With a merge queue it passes no strategy
   flag, as the queue picks the method. It never deletes a branch before the pull request is merged: a
   queue merges later, and deleting sooner closes it.
 - **The PR steward** takes which session a pull request belongs to from this page's data instead
