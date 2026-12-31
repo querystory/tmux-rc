@@ -57,6 +57,7 @@ _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probe
 _missed: dict[tuple, float] = {}  # when each _key was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
+_roots: dict[str, str] = {}  # each saved author looked up: its top-level session (_reown)
 _reconciled = [0.0]
 DAEMONS = 10  # seconds daemon_panes() keeps what it last read
 _daemons: list = [float("-inf"), set()]  # when, and which panes Codex's daemons claim
@@ -732,6 +733,26 @@ def _search(todo: list[dict]) -> None:
                 _missed[_key(i)] = now
 
 
+def _reown(listed: list[dict]) -> None:
+    """Give a page whose saved author, found by an earlier search, is a subagent to its
+    top-level session, in meta.json too. An author is looked up until that session
+    is in the index."""
+    def own(current: dict) -> dict | None:  # never over one an agent wrote itself
+        made = current.get("generated")
+        if current.get("agent_session") != was or "agent_session" not in (
+                made if isinstance(made, list) else ()):
+            return None
+        return {**current, "agent_session": root}
+
+    saved = [i for i in listed if i["session_id"]]
+    if new := sorted({i["session_id"] for i in saved} - _roots.keys()):
+        _roots.update(agent_history.roots(new))
+    for i in saved:
+        was, root = i["session_id"], _roots.get(i["session_id"], i["session_id"])
+        if root != was and rewrite(i["folder"] / "meta.json", i["folder"].parent, own, i["inode"]):
+            i["session_id"] = root
+
+
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
     """Write `path` whole or not at all, never through a symlink planted at its name, and
     only while its folder is still really in scratch: it may have been swapped for a
@@ -975,6 +996,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # one it noted before the restart (a subagent resumed days later). The named pane stands
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
+    _reown(listed)
     searching = _writers(listed, wait=wait)
     for i in listed:  # a writer found since `known` was asked waits, as one still searched for
         if known is not None and i["session_id"] and i["session_id"] not in known:

@@ -295,7 +295,8 @@ def install() -> None:
             writers=lambda _pattern, due: {n: demo.SCRATCH_WRITERS[n] for n in due
                                            if n in demo.SCRATCH_WRITERS},
             get_many=lambda ids: {e["session_id"]: e for e in demo.SCRATCH_WRITERS.values()
-                                  if e["session_id"] in ids}, reconcile=lambda: None)
+                                  if e["session_id"] in ids}, reconcile=lambda: None,
+            roots=lambda _ids: {})  # none of them a subagent's
         server.scratch_sidecars.browser = lambda: None  # thumbnails are seeded, never shot
         # a stopped page's maker, as Resume's eligibility reads it: resumable, in a dir that
         # exists (the demo's own scratch), so the viewer offers Resume (live.refusal)
