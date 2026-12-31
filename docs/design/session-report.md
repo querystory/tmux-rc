@@ -6,7 +6,8 @@ A pane's overview says what its agent is doing now. It does not answer the quest
 on coming back to it days later: what did I ask for, where did it stop, did that work ever
 land, and how much of my attention did it take? The answers exist, spread over a transcript,
 GitHub and the session index. The report puts them in one folded card in the overview of
-every Claude and Codex pane.
+every agent's pane. It reads Claude, Codex and Antigravity sessions; for another agent the card
+still opens and says why it can't tell, since a card missing from one pane alone reads as a bug.
 
 ## Four parts, each with its own evidence
 
@@ -74,7 +75,8 @@ runs only when a closed pull request has candidates. Merged is final and never a
 again, so a session with hundreds of pull requests is slow once.
 
 The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
-removes a session's from it even when another step of it fails. The daemon's log of its model
+removes a session's from it even when another step of it fails. Expunge does not take
+Antigravity sessions yet, so a reading of one stays on disk until a newer one replaces it. The daemon's log of its model
 calls is separate: it keeps the end of what was sent and the whole answer, for every call the
 daemon makes, and Expunge does not clear it.
 

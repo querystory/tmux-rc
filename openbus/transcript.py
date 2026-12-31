@@ -630,8 +630,19 @@ _CODEX_WHO = {"AgentMessage": "assistant", "agent_message": "assistant",
 
 
 def _spoken(e: dict) -> tuple[str | None, object]:
-    """Who said a Claude or Codex entry, and its content: "user" for a person, "assistant"
+    """Who said a Claude, Codex or agy entry, and its content: "user" for a person, "assistant"
     for the agent, "message" for other text sent in. (None, None) for anything else."""
+    if e.get("type") == "USER_INPUT":  # agy wraps what the person typed, then adds context
+        text = str(e.get("content") or "")
+        if (end := text.rfind("</USER_REQUEST>")) >= 0:  # the last: a prompt may quote the tag
+            text = text[:end].removeprefix("<USER_REQUEST>")
+        return "user" if e.get("source") == "USER_EXPLICIT" else "message", text.strip()
+    if e.get("type") == "PLANNER_RESPONSE":  # agy's words, then its tool calls
+        calls = e.get("tool_calls")
+        calls = [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+        calls = [{"type": "tool_use", "name": c.get("name"), "input": {k: _unquoted(v) for k, v in (
+            c["args"] if isinstance(c.get("args"), dict) else {}).items()}} for c in calls]
+        return "assistant", [{"type": "text", "text": e.get("content")}, *calls]
     if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
         item = event["item"] if isinstance(event.get("item"), dict) else event
         return _CODEX_WHO.get(item.get("type")), item.get("content") or item.get("message")
@@ -640,6 +651,17 @@ def _spoken(e: dict) -> tuple[str | None, object]:
     msg = e.get("message")
     return ("assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message",
             msg.get("content") if isinstance(msg, dict) else None)
+
+
+def _unquoted(value: object) -> object:
+    """An agy tool argument: it writes a command line as a JSON string inside the JSON, cut
+    short at times, which stays as written."""
+    try:
+        said = json.loads(value) if isinstance(value, str) and value.startswith('"') else value
+        said.encode()  # a lone surrogate it escaped would fail every later encoding
+    except (AttributeError, UnicodeEncodeError, ValueError):
+        return value
+    return said if isinstance(said, str) else value
 
 
 def _words(content) -> str | None:
@@ -655,7 +677,7 @@ def _typed(e: dict) -> bool:
 
 def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
           dated: bool = False) -> list[tuple]:
-    """A Claude or Codex conversation's last `n` turns, oldest first, each as (who, text): "user"
+    """A Claude, Codex or agy session's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
     no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
@@ -745,7 +767,7 @@ def _turns(entries: tuple[dict, ...], reader: bool, merge: bool = True) -> list[
         if merge and out and out[-1][0] == who:
             out[-1][1] += "\n\n" + text
         else:
-            out.append([who, text, e.get("timestamp")])  # Claude's and Codex's both carry one
+            out.append([who, text, e.get("timestamp", e.get("created_at"))])  # agy's is created_at
     return out
 
 

@@ -246,6 +246,7 @@ def install() -> None:
     server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     server.report.build = lambda _s, _files, worked: (  # no transcript, index or GitHub is read
         demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    tmux.find_pane = lambda _target: None  # no tmux to ask which agent is in front: the session's
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),

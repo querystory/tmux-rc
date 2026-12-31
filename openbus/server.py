@@ -2653,10 +2653,18 @@ def expunge_preview(pane_id: str, birth: str):
 
 @app.get("/api/panes/{pane_id}/report")
 def session_report(pane_id: str, birth: str) -> dict:
-    """The report on the pane's Claude or Codex session (openbus/report.py), written when the
-    phone opens it; 409 says why the pane's session can't be told."""
+    """The report on the pane's Claude, Codex or agy session (openbus/report.py), written when
+    the phone opens it; 409 says why the pane's session can't be told."""
+    front = (pane := tmux.find_pane(pane_id)) and _host_tool(pane)
+    if front in AGENTS and front not in report.READS:  # nor a readable one it runs
+        raise HTTPException(409, f"tmux-rc can't read {AGENTS[front]['label']} sessions yet")
     pane, s, (own, _) = _pane_session(pane_id, birth)
-    files = sorted(p for p in own if p.suffix == ".jsonl")
+    if front in report.READS and front != s.harness:  # the walk stops at the first agent found
+        raise HTTPException(409, f"{AGENTS[front]['label']} runs inside another agent here")
+    log = accounts.LOGS.get(s.harness)  # agy's transcript is inside its conversation's folder
+    files = sorted(p for p in own if p.suffix == ".jsonl") + [
+        t for p in own if log and (t := p / log).is_file()
+        and t.resolve().is_relative_to(p.resolve())]  # a link out could be another's
     if not files:  # only agent-history's entry outlived the transcript's retention
         raise HTTPException(409, "its transcript is gone")
     if s.harness == "claude":  # one file; a second is a copy in another project dir

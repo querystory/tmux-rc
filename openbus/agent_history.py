@@ -188,7 +188,10 @@ def _every_account() -> dict[str, str]:
 
 def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
     """Bring one Claude or Codex session's entry, and its subagents', up to date from the
-    account dir it is in, in the index under `root`."""
+    account dir it is in, in the index under `root`. Others' entries come from the background
+    reconcile only: the binary indexes no one session of theirs."""
+    if harness not in ("claude", "codex"):
+        return
     which = transcript if harness == "claude" else session_id
     if exe := binary():
         with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
@@ -272,7 +275,11 @@ def typed(entry: dict) -> list[str]:
             kind = how
         elif said and kind not in ("sdk", "exec"):
             said[-1] += line + "\n"
-    said = [t.strip() for t in said]
+    return asking([t.strip() for t in said])
+
+
+def asking(said: list[str]) -> list[str]:
+    """The messages of `said` that ask for something: not empty, nor a bare slash command."""
     return [t for t in said if t and (not t.startswith("/") or len(t.split()) > 1)]
 
 

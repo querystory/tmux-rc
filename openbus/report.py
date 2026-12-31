@@ -16,6 +16,7 @@ from . import agent_history, expunge, llm, stale, transcript
 from .classify import _load_prompt
 from .pr_titles import read_prs
 
+READS = ("claude", "codex", "antigravity")  # the agents whose sessions it reads
 TURNS = 6  # the last turns the model reads, as stale.py's verdict does
 SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how much of each
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
@@ -37,7 +38,10 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
             agent_history.refresh(session.harness, sid, files[-1], session.root, index)
             family = agent_history.family(sid, index)  # and one read then could vanish
             own = family[0] if family and family[0]["session_id"] == sid else None
-            typed = agent_history.typed(own) if own else None
+            agy = session.harness == "antigravity"
+            typed = agent_history.typed(own) if own and not agy else None
+        if agy:  # its entry is only as fresh as the last reconcile, so its transcript is read
+            typed = _agy_typed(files[-1])
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"].lower(), p["number"]) for p in worked]
         prs = became(list(dict.fromkeys(r for r in refs if r)), sid)
@@ -46,6 +50,23 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
                 # The first message is the request itself, so it is not stepping in.
                 "stepped_in": max(0, len(typed) - 1) if typed is not None else None,
                 "started": own and own.get("started")}
+
+
+def _agy_typed(path: Path) -> list[str] | None:
+    """What the person typed into an agy conversation, read whole (only its USER_INPUT
+    lines are parsed), or None when it can't be read. agy marks no headless prompt."""
+    def record(line: str) -> dict:
+        try:
+            return json.loads(line)
+        except ValueError:  # a line cut short by a crash
+            return {}
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            said = [transcript._spoken(e) for line in f  # noqa: SLF001 - one reading of a record
+                    if '"USER_INPUT"' in line and isinstance(e := record(line), dict)]
+    except OSError:
+        return None
+    return agent_history.asking([text for who, text in said if who == "user"])
 
 
 def _ref(word: str, home: str = "") -> tuple[str, int] | None:

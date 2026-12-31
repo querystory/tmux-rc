@@ -25,7 +25,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, stale, tmux, transcript
+from . import expunge, fit, stale, tmux, transcript
 from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
@@ -229,6 +229,14 @@ _CODEX_INPUT_RE = re.compile(r"^\s*\u203a")
 # re-creates the exact churn this removes.
 _SPARKLE_RADIUS = 2
 _WS_RUN_RE = re.compile(r"[ \t]+")
+
+
+def _agy_conversation(pane: tmux.Pane, text: str) -> str | None:
+    """The agy conversation in front in the pane, by the presence lock it holds (expunge)."""
+    with contextlib.suppress(expunge.Refused, OSError):
+        if (s := expunge.identify(pane.pid, text, title=pane.title)).harness == "antigravity":
+            return s.session_id
+    return None
 
 
 def _fingerprint(text: str) -> str:
@@ -1703,7 +1711,9 @@ class Watcher:
             # Fresh scan: an LLM parse or bootstrap runs after the tick's shared index was
             # built, so a Claude session started mid-tick must still tag its PRs.
             with transcript.session_scan():
-                sid = ((transcript.claude_session(pane) or {}).get("sessionId")
+                # agy in front: its own or none, never a Claude it runs or one suspended
+                sid = (_agy_conversation(pane, text) if _host_tool(pane) == "antigravity"
+                       else (transcript.claude_session(pane) or {}).get("sessionId")
                        or (transcript.codex_session(pane, text) or (None, None))[1])
         self._add_prs(pane_id, [{**pr, "session": sid} if sid else pr for pr in candidates])
 
