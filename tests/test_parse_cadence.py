@@ -13,6 +13,7 @@ class _Pane:
     def __init__(self, pid="%1", label="work", current_command="bash"):
         self.id = pid
         self.pid = None  # no process: no agent transcript to read
+        self.tty = ""
         self.current_command = current_command  # real classify() anchors tool on this
         self.label = label
         self.title = self.display_title = label

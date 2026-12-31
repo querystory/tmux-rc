@@ -1694,6 +1694,14 @@ def proc_read(pid: int | str, name: str) -> str:
         return ""
 
 
+def proc_fd(pid: int | str, fd: int) -> str:
+    """What `pid`'s descriptor `fd` is (a terminal, a pipe, /dev/null), or "" if unreadable."""
+    try:
+        return os.readlink(f"/proc/{pid}/fd/{fd}")
+    except OSError:
+        return ""
+
+
 def proc_stat(pid: int | str) -> list[str]:
     """/proc/<pid>/stat fields from the state on (field 3), so field N is [N - 3]: [2] the
     process group, [5] the terminal's foreground group, [19] the start time. Empty if the
@@ -1721,6 +1729,7 @@ def started_at(ticks: str) -> float:
 
 
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one
+SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
 
 
 def is_interpreter(cmd: str) -> bool:
