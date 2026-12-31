@@ -136,18 +136,28 @@ def test_a_demo_run_starts_without_tmux_on_its_port_and_leaves_no_temp_dir(tmp_p
     for run in (killed, *kept):
         (run / "scratch-x").mkdir(parents=True)
     asked = subprocess.run([sys.executable, "-c", """
-import json, runpy, sys, uvicorn
+import asyncio, json, runpy, sys, time, uvicorn
 from openbus.browser_security import BrowserOriginMiddleware
 uvicorn.run = lambda app, **kw: print(('http', '127.0.0.1', kw['port'])
                                       in BrowserOriginMiddleware(app).origins)
 sys.argv = ['demo_server', '19234']
-runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
+demo = runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
 from openbus import server
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
+w = demo["DemoWatcher"]()
+ticks = [[p["events_seq"] for p in w.states], w.state_version()]
+w._started = time.monotonic() - 4.4  # its first tick is 0.1s off: a held poll answers with it
+then = asyncio.run(w.wait_for_state_change(ticks[1], 10))
+print(json.dumps([*ticks, [p["events_seq"] for p in w.states], then]))
 """], check=True, timeout=60, capture_output=True, text=True,
-                           env={**os.environ, "TMPDIR": str(tmp_path)})
-    trusted, sheet = asked.stdout.splitlines()[-2:]
+                           env={**os.environ, "TMPDIR": str(tmp_path), "TMUXRC_DEMO_TICK": "4.5"})
+    trusted, sheet, ticked = asked.stdout.splitlines()[-3:]
     assert trusted == "True"
+    # The bench's fleet (state_bench.mjs) starts as the fixture, then each tick moves one pane.
+    before, version, after, then = json.loads(ticked)
+    assert before == [p["events_seq"] for p in demo.fleet()]
+    assert then == version + 1
+    assert [b - a for a, b in zip(before, after, strict=True)] == [1] + [0] * (len(before) - 1)
     assert set(json.loads(sheet)["accounts"]) == {"claude", "codex"}
     assert set(tmp_path.iterdir()) == set(kept)
 
