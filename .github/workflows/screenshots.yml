@@ -10,7 +10,7 @@ on:
     # as does a change to this workflow or the action that installs its font.
     paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "openbus/scratch*", "Makefile",
       ".github/workflows/screenshots.yml", ".github/actions/apt-install/**",
-      "tests/test_live_lists.mjs", "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs",
+      "tests/test_live_lists.mjs", "tests/test_launch_still.mjs", "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs",
       "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs"]
 
 concurrency:
@@ -125,4 +125,4 @@ jobs:
           enable-cache: auto
           python-version: "3.12"
       - run: make playwright
-      - run: node --test tests/test_live_lists.mjs
+      - run: node --test tests/test_live_lists.mjs tests/test_launch_still.mjs
