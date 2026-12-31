@@ -87,7 +87,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /scratch/`, `POST /api/scratch`, `GET`/`PUT /api/pins`, `GET /api/panes/{id}/scratch`, `GET /api/scratch/{name}/pane`, `POST /api/scratch/{name}/resume` | The [scratch gallery](scratch.md): listing, archive/delete, pins, which pane made a page, and reopening its conversation once that pane has closed |
 | `GET /api/push/config`, `POST /api/push/subscribe`, `/unsubscribe`, `/revoke-all`, `/answer` | Web push ([design](design/push-notifications.md)) |
 | `WS /api/live-mode` | Live Mode's voice and chat socket ([design](design/live-mode.md)); `?mode=dive` is [Dive mode](design/dive-mode.md) |
-| `POST /api/client-error` | Browser-side failure reports, forwarded to telemetry |
+| `POST /api/client-error` | Browser-side failure reports, and session list scroll stutters (`kind: "jank"`, no failure), forwarded to telemetry when it is on; boot failures (WARNING) and stutters (INFO) also reach the journal at a log level that keeps them, one of each kind per 10 s ([hint.md](hint.md)) |
 
 The web app is served at `/m/`; its assets also live under `/v/{version}/`, an immutable
 prefix so a deploy never runs new code against cached old modules.

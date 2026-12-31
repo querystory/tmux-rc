@@ -16,6 +16,7 @@ import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.j
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { liveLists } from "/m/live-lists.js";
 import { tmuxKey, inputQueue, deskKey } from "/m/keys.js";
+import { jankProbe } from "/m/jank.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
@@ -286,6 +287,60 @@ function reconcile(parent, values, keyOf, build, update) {
   });
 }
 
+// Scroll stutter on the session list goes to the journal as browser failures do (reportError, jank.js),
+// with what the app did meanwhile. The list is the sidebar's on a wide screen. A stutter with none of the
+// marked work in it may be the phone painting, so the report also tells what could keep it painting: what
+// animates as it stutters (CSS and script animations, and the working logos animated inside their SVG) and
+// whether Reduce Motion is on, which stills most of it; whether a Live voice call is on; which of the list's nodes changed; and how many
+// elements with a box are styled as their own layer, by kind (fixed, sticky, blurred behind, will-change), seen or scrolled away.
+// Safari tells nothing of Low Power Mode or heat, but frames over ms gives the frame rate (30 in Low Power Mode).
+// `up` is the time since the page loaded; the journal's own times place a report against daemon restarts.
+const sessionList = () => $(WIDE.matches ? "side-list" : "pane-list");
+let scrolledList, changed = []; // the one an episode watches, though the layout changes under it; what changed in it
+const named = (el) => el ? `${el.localName}${el.classList?.[0] ? `.${el.classList[0]}` : ""}` : "";
+const most = (keys) => Object.fromEntries(Object.entries(keys.reduce((n, k) => { n[k] = (n[k] || 0) + 1; return n; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 6));
+const layered = (s) => [s.position === "fixed" || s.position === "sticky" ? s.position : "", (s.backdropFilter || s.webkitBackdropFilter || "none") === "none" ? "" : "blur", s.willChange === "auto" ? "" : "will-change"].filter(Boolean);
+const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
+  during: () => { const running = document.getAnimations?.() || [];
+    return { shown: document.visibilityState, voice: !!$("live-mode")?.classList.contains("active"), still: still.matches, animating: running.length, svgs: still.matches ? 0 : [...document.querySelectorAll('img[src$="/omp-working.svg"]')].filter((img) => img.getClientRects().length).length, // laid out, in view or not; style.css stills them
+      anims: most(running.map((a) => `${a.animationName || a.transitionProperty || "script"} ${named(a.effect?.target)}${a.effect?.pseudoElement || ""}`)) }; },
+  after: (mutations) => { const all = [...document.getElementsByTagName("*")]; // once per report, after the scroll: a style read per element
+    return { rowsAfter: scrolledList.children.length, nodesAfter: all.length, changed: most(changed.slice(0, mutations)), // up to the last frame that scrolled, as `mutations`
+      layers: most(all.flatMap((el) => { const kinds = layered(getComputedStyle(el)); return kinds.length && el.getClientRects().length ? kinds : []; })) }; },
+  observe: (count) => {
+    changed = [];
+    // A write of the value already there queues a record too: "=" marks one that left its value as it was,
+    // the value after it being the next write's old value, or the current one for the last.
+    const current = (r) => r.type === "attributes" ? r.target.getAttribute(r.attributeName) : r.target.data;
+    const seen = new MutationObserver((records) => {
+      const start = performance.now();
+      count(records.length);
+      const after = new Map(); // target, then attribute: the value the next write found
+      for (const r of records.reverse()) { // grouped later, so the order is free
+        const was = after.get(r.target) || new Map(), key = r.attributeName ?? r.type;
+        const same = r.type !== "childList" && r.oldValue === (was.has(key) ? was.get(key) : current(r));
+        after.set(r.target, was.set(key, r.oldValue));
+        changed.push(`${key}${same ? "=" : ""} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`);
+      }
+      jank.mark("changes", start, `${records.length}`); // the probe's own cost
+    });
+    seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterDataOldValue: true, attributeOldValue: true });
+    return () => { count(seen.takeRecords().length); seen.disconnect(); };
+  } });
+addEventListener("scroll", (e) => {
+  const list = sessionList();
+  if (!e.target.contains?.(list)) return;
+  if (list !== scrolledList) jank.cancel(); // the layout changed: another list, another episode
+  jank.scrolled();
+}, { capture: true, passive: true });
+document.addEventListener("visibilitychange", () => jank.cancel());
+// A touch's end goes to where it began, which a repaint may have taken out of the page: listen there too.
+const lifted = (e) => jank.touch(e.touches.length > 0);
+addEventListener("touchstart", (e) => { jank.touch(true); for (const type of ["touchend", "touchcancel"]) e.target.addEventListener(type, lifted, { once: true, passive: true }); }, { passive: true });
+for (const type of ["touchend", "touchcancel"]) addEventListener(type, lifted, { passive: true });
+if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) { // not in Safari: there the frames alone tell
+  new PerformanceObserver((list) => { for (const t of list.getEntries()) jank.mark("longtask", t.startTime, "", t.startTime + t.duration); }).observe({ type: "longtask" });
+}
 async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
   if (DIVING) timeout = 600000; // the daemon may hold it for the user's Allow (openbus/dive.py)
   const controller = new AbortController();
@@ -307,7 +362,8 @@ async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
       else if (typeof detail?.message === "string") Object.assign(error, detail, { detail: detail.message }); // a refusal with data (the move's older copy)
       throw error;
     }
-    return await response.json();
+    const body = await response.text(), parsing = performance.now();
+    try { return JSON.parse(body); } finally { jank.mark("parse", parsing, `${Math.round(body.length / 1000)}k chars`); } // a whole fleet's state takes a phone a while
   } finally {
     clearTimeout(timer);
     external?.removeEventListener("abort", abort);
@@ -320,9 +376,11 @@ const post = (url, body, timeout) => request(url, { method: "POST", headers: { "
 const reported = new Set();
 function reportError(kind, detail) {
   const message = String(detail?.message ?? detail ?? ""), key = `${kind}|${message}`;
-  if (reported.has(key) || reported.size >= 50) return;
-  reported.add(key);
-  fetch("/api/client-error", { method: "POST", headers: { "content-type": "application/json" },
+  if (kind !== "jank") { // jank.js keeps its own count
+    if (reported.has(key) || reported.size >= 50) return;
+    reported.add(key);
+  }
+  fetch("/api/client-error", { method: "POST", keepalive: kind === "jank", headers: { "content-type": "application/json" }, // a stutter's goes as the page closes
     body: JSON.stringify({ kind, name: detail?.name, message: message || undefined, session: liveSession || undefined }) }).catch(() => {});
 }
 window.addEventListener("error", (e) => reportError("onerror", e.error || e.message));
@@ -628,6 +686,10 @@ function emptyMessage(query) {
   return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
 }
 function renderList() {
+  const start = performance.now();
+  try { drawList(); } finally { jank.mark("list", start); } // inside a render too, or alone (a search, a PR's details)
+}
+function drawList() {
   showMoves.forget(0); // the reader's own search or sort, unless a live paint is what called
   show("clear-search", !!$("search").value);
   accounts.paintFilter(); // the pill names the search
@@ -1478,8 +1540,10 @@ function paintTab() {
   paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
 }
 function render(moved = false) {
-  if (!moved) return showMoves(drawPage)();
-  showMoves.forget(); drawPage(true); // going somewhere is not a list changing
+  const start = performance.now();
+  if (moved) { showMoves.forget(); drawPage(true); } // going somewhere is not a list changing
+  else showMoves(drawPage)();
+  jank.mark("render", start);
 }
 function drawPage(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
@@ -2277,7 +2341,7 @@ async function pollState(signal) {
       if (version) params.push(`v=${version}`);
       if (document.hidden) params.push("bg=1");
       const url = params.length ? `/api/state?${params.join("&")}` : "/api/state";
-      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS);
+      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS), got = performance.now();
       if (signal.aborted) return;
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
       // A pane opened, closed or started an agent: which account each runs on may have changed
@@ -2302,13 +2366,16 @@ async function pollState(signal) {
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
+      const redraw = performance.now();
       showMoves(() => { stale.update(local); sideBySide.update(local); render(); tellMoved(); })(); listShown = true; // their rows lead the list, after Pinned
+      jank.mark("redraw", redraw); // the render with the lists measured around it (live-lists.js)
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {
         focusPushComposer = false;
         if (pushed?.question && needsYou(pushed)) requestAnimationFrame(() => $(pushed.secret ? "secret" : "reply").focus({ preventScroll: true }));
       }
+      jank.mark("state", got, `${statePanes.length} panes`);
       await pause(version ? 100 : 1500, signal);
     } catch {
       if (signal.aborted) return;

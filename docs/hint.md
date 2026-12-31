@@ -266,14 +266,20 @@ token/cost fields, so they'd be all-null noise inside a `tmux-rc.classify` query
 NO `hold_s`/`raw_bytes`, so they'd corrupt a `tmux-rc.live` query too — both parse AND
 live aggregates must exclude them). **One record = one browser-side failure the PWA/client
 reports** (mic-permission denial, WebSocket close, poll-loop error, uncaught JS
-exception). The phone/PWA has no devtools, so these are otherwise invisible; this scope
+exception), except `kind = 'jank'` (below), which is a timing report, not a failure. The phone/PWA has no devtools, so these are otherwise invisible; this scope
 makes them queryable. Use them to answer **"how often does the client fail, on what
 platform, for whom"** — e.g. Live Mode mic failures broken down by `ua_class`. Attributes:
 
-- **`kind`** — the reporting site: `'mic'` | `'ws'` | `'poll'` | `'onerror'` |
-  `'unhandledrejection'`. **Always present** (capped 64 chars). The primary GROUP BY —
-  `COUNT(*)` by `kind` is the failure-type breakdown; `kind = 'mic'` isolates Live Mode
-  microphone failures.
+- **`kind`** — the report's type: a failure's site `'mic'` | `'ws'` | `'poll'` | `'onerror'` |
+  `'unhandledrejection'` | `'boot'`, or the timing report `'jank'`. **Always present** (capped 64 chars).
+  The primary GROUP BY — `COUNT(*) ... WHERE kind <> 'jank'` by `kind` is the failure-type breakdown;
+  `kind = 'mic'` isolates Live Mode microphone failures. `'jank'` is no failure: while the session list scrolled, the page's
+  main thread delivered frames late (web/m/jank.js). That is evidence of a busy page around a
+  scroll, not proof of a visible hitch, since the browser may keep scrolling on its own thread.
+  Leave it out of failure counts with `kind <> 'jank'`. Its JSON summary is in `message`, so
+  only under `TMUXRC_QSDEBUG` here; the daemon's journal gets it without that, at INFO (so not
+  under `TMUXRC_LOG_LEVEL=WARNING`), as `client scroll jank: '<json>' [<user agent>]`, but only the first of each kind in any 10 s
+  across all devices (`'boot'` likewise), so telemetry may hold reports the journal skipped.
 - **`name`** — the error's class (`NotAllowedError`, `TypeError`, close code, …). NULLABLE
   (absent for a plain-string failure with no error object). For `kind = 'mic'`, this
   distinguishes a permission denial (`NotAllowedError`) from no-device (`NotFoundError`).
@@ -323,7 +329,8 @@ a parse.
   query on `tmux-rc.live`, a client-error query on `tmux-rc.client`.
 - **`kind`** — on `tmux-rc.live` voice-turn records it is `'live_turn'` (absent on watch-time
   rounds — the discriminator between the two `.live` shapes); on `tmux-rc.client` records it
-  is the failure site (`'mic'`/`'ws'`/…). Also `parse`/`bootstrap` on classify records.
+  is the failure site (`'mic'`/`'ws'`/…) or the timing report `'jank'`, no failure (count
+  failures with `kind <> 'jank'`). Also `parse`/`bootstrap` on classify records.
 - **`timestamp`, `observed_timestamp`** — Unix nanoseconds when the record was emitted
   (the parse, action, lifecycle event, or live round). Divide to seconds for time-series;
   both are usually equal.
