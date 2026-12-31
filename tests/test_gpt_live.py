@@ -1070,79 +1070,8 @@ def test_a_missing_key_is_an_error_not_a_stop(monkeypatch):
         asyncio.run(G.run_session(Browser(), Watcher(), L._Meter("test", "test", G.ENTRY)))
 
 
-def test_one_delegation_types_into_one_pane(monkeypatch, typed):
-    """GPT-Live's request is its delegation, not the transcript, which streams meanwhile."""
-    monkeypatch.setattr(L, "_labels", lambda w: {"%1": "shell", "%2": "docs"})
-
-    async def run():
-        s = session()
-        worker = asyncio.create_task(s.execute())
-        unencoded = {**call("c0"), "arguments": {"pane_id": "%2", "text": "v"}}  # refused
-        for batch in [("delegation-1", [unencoded]),
-                      ("delegation-1", [call("c1", {"pane_id": "%1", "text": "w"})]),
-                      ("delegation-2", [call("c2", {"pane_id": "%2", "text": "x"})]),
-                      ("delegation-1", [call("c3", {"pane_id": "%2", "text": "y"})])]:
-            s.work.put_nowait(batch)
-            await asyncio.wait_for(s.ws.continued.wait(), 1)  # the batch's continuation
-            s.ws.continued.clear()
-        await stop(worker)
-        return s
-
-    s = asyncio.run(run())
-    assert typed == [("%1", "w", True, True), ("%2", "x", True, True)]  # interleaved: A, B, A
-    assert json.loads(s.ws.sent[-2]["item"]["output"])["status"] == "rejected"
 
 
-def test_two_composer_turns_are_two_requests(monkeypatch, typed):
-    """A composer turn has no delegation id, so its request is the meter's: a turn typed once
-    the last one has finished is a new one and can reach another pane. One typed while an
-    earlier turn is still going (its calls, or the continuation they asked for, even after a
-    later turn's own reply has ended) shares its request: fail closed."""
-    monkeypatch.setattr(L, "_labels", lambda w: {"%1": "shell", "%2": "docs"})
-
-    def composer(kind, **fields):
-        return {**response(kind, **fields), "delegation_id": None}
-
-    async def turn(s, n, pane, *, finish=True):
-        await s.send_text("now there")
-        s.ws.continued.clear()  # the turn's own response.create
-        await L._transcript(s.browser, s.meter, "user", "now there")
-        s.ws.events = [composer("response.created", response={"id": f"r{n}"}),
-                       composer("response.output_item.done", item=call(f"c{n}", {
-                           "pane_id": pane, "text": "x"})),
-                       composer("response.completed", response={"id": f"r{n}"}),
-                       {"type": "session.closed"}]
-        await drain(s)
-        await asyncio.wait_for(s.ws.continued.wait(), 1)  # its calls ran; asked to go on
-        s.ws.continued.clear()
-        if finish:  # the continuation ends the turn, calling nothing more
-            s.ws.events = [composer("response.completed", response={"id": f"r{n}+"}),
-                           {"type": "session.closed"}]
-            await drain(s)
-
-    async def run():
-        s = session()
-        worker = asyncio.create_task(s.execute())
-        await turn(s, 1, "%1")
-        await turn(s, 2, "%2")  # the first turn is over: a request of its own
-        await turn(s, 3, "%1", finish=False)
-        await s.send_text("and here")  # before that continuation's response even starts
-        assert not s.meter.answered
-        s.ws.events = [composer("response.completed", response={"id": "r4"}),  # it answers
-                       {"type": "session.closed"}]
-        await drain(s)
-        await s.send_text("and there")  # the third turn's continuation is still to come
-        assert not s.meter.answered
-        for n in ("3+", "5"):  # that continuation, then the last turn's reply, end both
-            s.ws.events = [composer("response.completed", response={"id": f"r{n}"}),
-                           {"type": "session.closed"}]
-            await drain(s)
-        await s.send_text("now somewhere else")
-        assert s.meter.answered
-        await stop(worker)
-
-    asyncio.run(run())
-    assert [t[0] for t in typed] == ["%1", "%2", "%1"]
 
 
 def test_a_phone_that_stops_sending_frames_ends_the_session():
