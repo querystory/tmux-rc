@@ -274,10 +274,14 @@ It helps to distinguish two separate mechanisms in CPython:
   hours — whenever per-tick allocation churn crosses Python's default gen-2 threshold
   (every 5–15 seconds on a busy fleet).
 
-An integration-branch workaround (`_settle_heap()` calling `gc.freeze()` shortly after the
-initial pane inventory loads; not on `main`) freezes imported modules and boot objects
-*before* those per-pane container graphs grow, leaving the bulk of long-lived dicts and
-lists in generation 2 to be traversed repeatedly during multi-hundred-millisecond pauses.
+The daemon runs one `gc.collect()` and `gc.freeze()` at startup, before the watcher starts
+(`lifespan` in `openbus/server.py`), after importing the Google parse library when parsing
+uses it. That takes code and boot objects out of every later collection, and pins no work
+because none exists yet. The per-pane container graphs grow after it, so they are still
+traversed in generation 2.
+
+Historical: the integration-branch profiles in this document predate that. They ran a
+workaround (`_settle_heap()`) that froze shortly *after* the first pane inventory loaded.
 
 ## Why not rewrite in Go (revisiting [go-port.md](go-port.md))
 

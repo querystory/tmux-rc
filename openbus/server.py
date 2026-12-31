@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import gc
 import hashlib
 import io
 import itertools
@@ -99,6 +100,8 @@ from . import (  # noqa: E402
     fit,
     google_quota,
     handoff,
+    llm,
+    llm_compatible,
     mentions,
     merge_nudge,
     plan_usage,
@@ -611,6 +614,13 @@ def _audit(
     telemetry.audit(action, pane_id, telemetry.actor(request, via=True), detail, keys, outcome)
 
 
+def _preload_parser() -> None:
+    """Import the parse client's library, for lifespan to freeze. A failure ends here, in the
+    worker: the awaited future would hold its traceback through the freeze, so until restart."""
+    with suppress(Exception):  # the first parse says so and falls back
+        llm.genai_types()
+
+
 def _cap_arenas() -> bool:
     """Two malloc arenas, always: a fixed setting of the daemon, not a knob. glibc gives
     threads their own arenas, up to 8 per core, and each keeps what its threads freed: with
@@ -631,6 +641,13 @@ async def lifespan(app: FastAPI):
     except (OSError, sqlite3.Error, ValueError):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
+    if use_llm and not llm_compatible.classifier_configured():
+        await asyncio.to_thread(_preload_parser)
+    # What is here before any work starts (code, mostly: with that library some 150,000
+    # objects) stays for good, and every full collection, which stops every thread, walks
+    # all that is not frozen: on a large fleet a 0.1-0.5s pause every few seconds.
+    gc.collect()
+    gc.freeze()
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
