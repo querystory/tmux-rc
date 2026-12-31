@@ -1533,7 +1533,7 @@ def capture_live(pane_id: str) -> tuple[str, int, str]:
 
 
 def frame_id(text: str, top: int, screen: str) -> str:
-    """The live frame's identity: what the client holds, and what a click must still match.
+    """The live frame's identity: what the client holds, so it can tell a new frame.
     The geometry is in it because a reflow can renumber history rows while the joined text
     stays the same, and the client must hear of that to drop the rows it holds."""
     return hashlib.md5(f"{top} {screen}\n{text}".encode()).hexdigest()
@@ -1990,49 +1990,82 @@ def _paste(pane_id: str, text: str, ready: Callable[[], None], *flags: str) -> N
 
 
 def click(pane_id: str, from_bottom: int, col: int, *,
-          expected_pid: str, expected_frame: str) -> bool:
+          expected_pid: str, expected_text: str | None,
+          expected_shown: str | None, expected_frame: str | None = None) -> bool:
     """Left-click the cell `from_bottom` lines above the last line of the live frame, at
     1-based `col`. Returns False (nothing sent) when the pane's app has not asked for
-    SGR mouse reports — a shell would echo the bytes as garbage — or the line has
+    mouse reports, SGR-encoded — a shell would echo the bytes as garbage — or the line has
     scrolled off the visible screen into history, where the app has no cell to hit.
 
     The client counts lines from the BOTTOM because that is the one edge its frame
     shares with the screen: the frame starts somewhere in history and loses trailing
-    blank rows to the rstrip. Capturing the visible screen through the same capture_live
-    path and counting up from its last line puts the row in screen coordinates without
-    the live stream having to carry any geometry. Reject wrapped screens: the joined
-    capture loses their physical row boundaries, so guessing could click another action.
+    blank rows to the rstrip. Counting up from the visible screen's last line puts the
+    row in screen coordinates without the live stream having to carry any geometry.
+    Reject wrapped screens: the joined frame loses their physical row boundaries, so
+    guessing could click another action.
+
+    Freshness is the tapped row alone, its plain text as the live frame carries it, links
+    as Markdown (`expected_text`), trailing spaces included: a working agent's spinner and
+    timers repaint the screen several times a second, often on the row right above a
+    control, so the frame a phone painted, or the text above the tap, has changed by the
+    time the tap arrives. A line wrapped in from history reads longer on the phone than
+    its screen row, so a tap on it is refused, as is a tap on history above a blank
+    screen. The row as the phone shows it (`expected_shown`, links as their label) must
+    also read as tmux shows it, or its
+    columns are not tmux's: a Markdown link printed as text, say, shows shorter on the
+    phone. A tab opened before this daemon names only its frame (`expected_frame`), which
+    must then be unchanged, and the row free of links (a hyperlink, or Markdown it would
+    show as one), since it cannot say how it showed them.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
     `ESC[<0;col;rowM` press, `…m` release."""
     if from_bottom < 0 or col < 1:
         return False
+    nonce = os.urandom(16).hex()
+    screen = ("-t", pane_id, "-S", "-0")
     with _pane_lock(pane_id):
-        width, sgr = _run([
-            "display-message", "-p", "-t", pane_id, "#{pane_width} #{mouse_sgr_flag}",
-        ]).split()
-        if sgr != "1" or col > int(width):
+        old = capture_live(pane_id) if expected_text is None and expected_frame else None
+        # One command list, so the spinner cannot repaint between the looks. A screen that
+        # wraps has joined lines unlike its physical rows (-N -T keeps the same trailing
+        # positions as -J without joining), so it is refused.
+        out = _run(["display-message", "-p", "-t", pane_id,
+                    "#{pane_width} #{mouse_sgr_flag} #{mouse_any_flag}",
+                    ";", "capture-pane", "-p", "-e", "-J", *screen,
+                    ";", "display-message", "-p", nonce,
+                    ";", "capture-pane", "-p", "-e", "-N", "-T", *screen])
+        meta, _, out = out.partition("\n")
+        joined, _, physical = out.partition(f"{nonce}\n")
+        width, *mouse = meta.split()
+        physical = physical.rstrip("\n")
+        rows = physical.split("\n")
+        row = len(rows) - from_bottom
+        if mouse != ["1", "1"] or col > int(width) or joined.rstrip("\n") != physical or row < 1:
             return False
-        frame, top, screen = capture_live(pane_id)
-        if frame_id(frame, top, screen) != expected_frame:
-            return False
-        # Validate physical geometry against the exact visible suffix of the fresh
-        # joined frame. Wrapped scrollback is irrelevant; a wrapped or changed screen
-        # cannot match this suffix, so never map the tap onto different visible text.
-        # -N -T preserves the same trailing positions as -J without joining rows.
-        visible = _materialize_links(_run([
-            "capture-pane", "-p", "-e", "-N", "-T", "-t", pane_id, "-S", "-0",
-        ])).rstrip("\n")
-        if not (frame == visible or frame.endswith("\n" + visible)):
-            return False
-        row = len(visible.split("\n")) - from_bottom
-        if row < 1:
+        tapped = rows[row - 1]
+        if old:  # its frame unchanged, this screen the end of it, and no link to shift columns
+            visible = _materialize_links(physical)
+            fresh = (frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
+                     and _materialize_links(tapped) == tapped and not _shown_as_link(tapped))
+        else:
+            fresh = (expected_text == _ANSI.sub("", _materialize_links(tapped))
+                     and expected_shown == _ANSI.sub("", tapped))
+        if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.
         check_pane(pane_id, expected_pid)
         _report(pane_id, f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m")
         return True
+
+
+def _shown_as_link(row: str) -> bool:
+    """Whether the phone would show a Markdown link in `row` as its label alone: "](" then
+    an http(s) URL closed by ")" (web/terminal.js MD_TAIL; this may say yes more often)."""
+    for tail in _ANSI.sub("", row).lower().split("](")[1:]:
+        url = (tail.split() or [""])[0]
+        if url.startswith(("http://", "https://")) and ")" in url:
+            return True
+    return False
 
 
 def _report(pane_id: str, seq: str) -> None:
