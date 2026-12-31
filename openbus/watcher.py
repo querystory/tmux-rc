@@ -90,6 +90,8 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
 CARD_VERSION = 218
+# A restored clock whose screen the new parser has yet to read (_restore).
+_REREAD = object()
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
@@ -2163,11 +2165,16 @@ class Watcher:
         same = row is not None and row["fp"] == fp
         card, pid = (row or {}).get("card") or {}, pane.id
         state = card.get("state") if same else None
-        if state:  # an older parser's reading too: a new one that agrees keeps its clock
-            self._state_key[pid] = self._pending_key(state)
+        current = card.get("version") == self._card_version
+        if state:  # an older parser's too: a new one's first reading of this screen in the
+            # same activity, however it words the ask, keeps the clock (_state_since_for)
+            self._state_key[pid] = (self._pending_key(state) if current
+                                    else (_REREAD, fp, state.get("activity")))
+            # Never after the screen last changed: an ask read off it was there by then, so a
+            # card stamped at its re-read (an older daemon's version bump) gets its age back.
             self._state_since[pid] = min(row["idle_since"] or state.get("state_since") or now,
-                                         now)
-        if state and card.get("version") == self._card_version:
+                                         row["last_activity_at"], now)
+        if state and current:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
             state.pop("input_generation", None)  # the last run's counter, not this one's
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
@@ -2264,8 +2271,10 @@ class Watcher:
         or retires a vanished question — keys it as usual (a fallback can move it)."""
         if not self._parse_valid.get(pane_id) and state.get("activity") == "unknown":
             return self._state_since.setdefault(pane_id, now)
-        key = self._pending_key(state)
-        if self._state_key.get(pane_id) != key:
+        key, held = self._pending_key(state), self._state_key.get(pane_id)
+        if held == (_REREAD, self._seen_fp.get(pane_id), state.get("activity")):  # _restore
+            self._state_key[pane_id] = key
+        elif held != key:
             # Restart amnesia (#129): these clocks live in daemon memory, so a restart
             # used to stamp every long-parked pane "went idle just now" — the whole
             # fleet flashed recent and the dock unfolded for PARKED_IDLE_SECS after
@@ -2460,7 +2469,7 @@ class Watcher:
             capture_at = self._captured[pane.id][1]
             fp = self._seen_fp[pane.id]
             row = None
-            skipped, hold, moved = True, False, False
+            skipped, hold, moved, phase = True, False, False, ""
         else:
             skipped, cached_secret = False, None
             # A batched screen's process start is when it may be from (stamps, the skip's
@@ -2532,14 +2541,19 @@ class Watcher:
                                 # in. Its turn state is unknown, so a known one re-reads it once.
                                 or told != self._parsed_reply.setdefault(pane.id, (told[0], None)))
         previous = self._state.get(pane.id)
+        # A screen that moved across our resize is read, but is no activity while the agent's
+        # conversation stands where the last reading left it: a window grown to 500 rows shows
+        # history it already had. With no transcript to say so, it counts.
+        redrawn = moved and phase and said is not None and said == (previous or {}).get("turn")
         # Seed from tmux on restart; only observed content changes advance this clock.
         last_activity = (previous or {}).get("last_activity_at")
         if last_activity is None:
             last_activity = min(seed or now, now)
-        elif moved:
+        elif moved and not redrawn:
             last_activity = now
-        if moved:
+        if moved and not redrawn:
             self._unchanged_since[pane.id] = last_activity
+        entered = last_activity if redrawn else now  # what a redraw shows was there before it
         idle = int(now - self._unchanged_since.get(pane.id, now))
 
         # Record a snapshot whenever content changed (bounded ring buffer, for timeline).
@@ -2589,7 +2603,7 @@ class Watcher:
             # Same activity/question as the last parse (nothing re-classified), so this
             # returns the persisted entry time unchanged — the client's clock keeps
             # climbing while the pane sits still.
-            cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
+            cached["state_since"] = self._state_since_for(pane.id, cached, entered, idle_seed)
             cached["updated_at"] = now
             cached["last_activity_at"] = last_activity
             self._lift_quota(cached, pane.id, now)
@@ -2858,10 +2872,14 @@ class Watcher:
         if ran:
             state["model"] = ran
         state["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # recorded on first sight
+        if redrawn and state.get("question") and not (previous or {}).get("question"):
+            # An ask the redraw brought is news, its transcript written yet or not.
+            last_activity = entered = self._unchanged_since[pane.id] = now
+            idle = 0
         state["idle_seconds"] = idle
         # When this pane entered its current activity/question state — the client ticks
         # `now - state_since` live so idle/waiting durations stay honest between parses.
-        state["state_since"] = self._state_since_for(pane.id, state, now, idle_seed)
+        state["state_since"] = self._state_since_for(pane.id, state, entered, idle_seed)
         state["updated_at"] = now
         state["last_activity_at"] = last_activity
         self._lift_quota(state, pane.id, now)
