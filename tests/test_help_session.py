@@ -404,7 +404,7 @@ def test_a_search_outlived_by_its_run_names_no_writer_for_the_next(tmp_path, mon
     (folder / "index.html").write_text("the last run's")
     found = ["closed", "current"]
 
-    def writers(_pattern, due):
+    def writers(_pattern, due, **_):
         if len(found) == 2:  # tapped again while the first search reads the transcripts
             help_session.help_page.note(folder, created="2030-01-01T10:00:00+00:00")
         return {name: {"session_id": found.pop(0)} for name in due}
@@ -413,9 +413,9 @@ def test_a_search_outlived_by_its_run_names_no_writer_for_the_next(tmp_path, mon
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch.agent_history, "reconcile", lambda: None)
     monkeypatch.setattr(scratch.agent_history, "writers", writers)
-    scratch._search([scratch.named(tmp_path, help_session.PAGE)])
+    scratch._search([scratch.named(tmp_path, help_session.PAGE)], lambda _e: None)
     assert scratch.named(tmp_path, help_session.PAGE)["session_id"] is None
-    scratch._search([scratch.named(tmp_path, help_session.PAGE)])
+    scratch._search([scratch.named(tmp_path, help_session.PAGE)], lambda _e: None)
     assert scratch.named(tmp_path, help_session.PAGE)["session_id"] == "current"
 
 

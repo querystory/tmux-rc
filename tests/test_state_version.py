@@ -195,7 +195,7 @@ def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeyp
     server.app.state.watcher = w
     peer = {"pane_id": "far:%1", "activity": "idle", "idle_seconds": 1}
     monkeypatch.setattr(server.app.state, "fleet", SimpleNamespace(
-        seq=0, panes=lambda: [dict(peer)], machines=lambda host: [host, "far"],
+        seq=0, peers={}, panes=lambda: [dict(peer)], machines=lambda host: [host, "far"],
         hold=lambda wait: wait), raising=False)
     client = TestClient(server.app)
 

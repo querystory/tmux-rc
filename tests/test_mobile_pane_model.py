@@ -513,8 +513,8 @@ function app({
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
-  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [];
-  const spins = [];
+  const requests = [], notices = [], actions = [], navigations = [], holds = [];
+  const settlements = [], spins = [];
   const request = async (url, { method = "GET", body } = {}) => {
     requests.push({ url, method, body }); onRequest?.();
     spins.push(nodes.send["aria-busy"]); // Send's look while it is in flight
@@ -542,8 +542,8 @@ function app({
   };
   runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
   return {
-    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements,
-    spins,
+    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds,
+    settlements, spins,
   };
 }
 
@@ -762,8 +762,12 @@ for (const status of [200, 404]) {
 
 for (const [name, options] of [["text", {}], ["a send in flight", { typed: [] }]]) {
   test(`leaveMissingPane stays with ${name}`, () => {
-    const { context, navigations, nodes, notices } = app(options);
-    context.sending = name !== "text";
+    const { context, draft, navigations, nodes, notices } = app(options);
+    if (name !== "text") { // a send in flight to this pane, never answered (send-per-pane)
+      context.request = () => new Promise(() => {});
+      context.compose(active, draft);
+      notices.length = 0; // its own clearing notice()
+    }
     context.leaveMissingPane(active);
     context.updateComposer();
     assert.equal(context.launched, null);

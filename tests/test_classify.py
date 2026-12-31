@@ -2331,7 +2331,7 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
 def test_agy_s_own_run_state_reaches_the_model_on_agy_panes_only():
     sent = []
     for cmd, live in (("agy", True), ("agy", False), ("agy", None), ("codex", True)):
-        classify(_pane(cmd), "> \n", llm_fn=lambda _s, text: sent.append(text) or {},
+        classify(_pane(cmd, title=""), "> \n", llm_fn=lambda _s, text: sent.append(text) or {},
                  turn_live=live)
     facts = [text.partition("]")[0].partition("; ")[2] for text in sent]
     assert facts == ["agy run state is 'running'", "agy run state is 'idle'", "", ""]
@@ -2340,7 +2340,8 @@ def test_agy_s_own_run_state_reaches_the_model_on_agy_panes_only():
     ask = {"activity": "waiting", "question": {"prompt": "Delete it?", "answer_style": "menu",
                                                  "options": ["Yes", "No"]}}
     screen = f"{VISIBLE_SCREEN}\n> \n"  # a rejected ask is re-read only on a marked screen
-    classify(_pane("agy"), screen, llm_fn=lambda _s, text: sent.append(text) or ask, turn_live=True)
+    classify(_pane("agy", title=""), screen, llm_fn=lambda _s, text: sent.append(text) or ask,
+             turn_live=True)
     assert len(sent) == 2 and all("agy run state is 'running'" in text for text in sent)
 
 

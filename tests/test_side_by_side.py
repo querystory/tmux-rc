@@ -246,7 +246,7 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     # Continue started anew in its pane: only what it makes since is answered there.
     begun = "2026-01-02T03:04:05Z"  # when its conversation began
     monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
-        i: {"started": begun} for i in ids if i in ("conv-0", "sub-1", "sub-2")})
+        i: {"session_id": i, "started": begun} for i in ids if i in ("conv-0", "sub-1", "sub-2")})
     for launched, there in ((begun, codex["pane"]), ("2026-01-02T04:00:00Z", None)):
         sbs.change(run["id"], lambda r, at=launched: r["entries"][0].update(
             fresh=datetime.fromisoformat(at).timestamp()))

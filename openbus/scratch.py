@@ -1138,7 +1138,8 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
     known = _locate(sorted(({i["session_id"] or noted.get(_key(i)) for i in listed}
                             | {c["session"] for c in unread}) - {None}), pane_of)
     moved = {n for n, p in bound(states).items() if p == pane}  # after the scan, as resolve
-    listed += _read_all(root, {c["name"] for c in unread if c["name"] in moved
+    mine = moved | getattr(owner, "names", set())  # a run's own, whose writer no pane may run
+    listed += _read_all(root, {c["name"] for c in unread if c["name"] in mine
                                or (known.get(c["session"]) or (None, None))[1] == pane})
     listed.sort(key=lambda i: (-i["updated"], i["name"]))
     panes = resolve(listed, states, profiles, pane_of, known=known)

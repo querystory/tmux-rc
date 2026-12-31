@@ -763,7 +763,7 @@ def test_the_maker_is_its_writers_pane_never_a_pane_id_alone(tmp_path, monkeypat
     # The pane meta.json names (%7) is open, but nothing says who runs there now: a tmux
     # restart may have dealt the id out again, or a Codex daemon stamped its own. Only the
     # writer found by session id, in the pane it runs in now, is sent to.
-    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    monkeypatch.setattr(agent_history, "writers", lambda *_, **__: {})
     running = {}
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: running)
     _folder(tmp_path, "mine", 1000, {"pane": "%7", "agent_session": "w1"})
@@ -1038,7 +1038,7 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     the pages known answer at once, one the search finds joins at the next ask, and only
     folders that may be the pane's are read."""
     found = threading.Event()
-    monkeypatch.setattr(agent_history, "writers", lambda _pattern, due: (
+    monkeypatch.setattr(agent_history, "writers", lambda _pattern, due, **_: (
         found.wait(5), {n: {"session_id": "s1"} for n in ("late", "bare") if n in due})[1])
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
@@ -1085,7 +1085,7 @@ def test_a_page_whose_meta_json_is_a_link_loop_is_still_searched_for(tmp_path, m
     (folder / "meta.json").symlink_to("meta.json")
     (tmp_path / "loose").write_text("")  # no folder: its meta.json fails to stat too
     _folder(tmp_path, ".hidden", time.time(), {"pane": "%9"})  # never a page: not even listed
-    monkeypatch.setattr(agent_history, "writers", lambda *_: {"loop": {"session_id": "s1"}})
+    monkeypatch.setattr(agent_history, "writers", lambda *_, **__: {"loop": {"session_id": "s1"}})
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         sid: {"session_id": sid, "running": {"tmux_pane": "%9"}} for sid in ids})
     assert [c["name"] for c in scratch.makers(tmp_path)] == ["loop"]

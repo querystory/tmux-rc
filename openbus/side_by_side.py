@@ -900,6 +900,7 @@ def owners(states: list[dict], pane: str | None = None):
             return None
         tree[:] = tree or [agent_history.parents()]
         return owner(page, states, entries, tree[0], left)
+    look.names = made if pane is None else here  # the folders it may answer for (made_by)
     return look
 
 

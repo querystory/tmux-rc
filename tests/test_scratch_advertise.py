@@ -75,6 +75,10 @@ def test_a_server_started_after_the_daemon_has_it(tmp_path, monkeypatch):
     monkeypatch.setenv("TMUXRC_NO_LLM", "1")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # never the real stores
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
+
+    async def no_gallery():  # defined at import only where scratch was configured then
+        pass
+    monkeypatch.setattr(server, "_keep_gallery", no_gallery, raising=False)
     monkeypatch.setattr(tmux, "SERVER_EXTRA", {})  # startup fills it; put back after
     monkeypatch.setattr(server, "History", lambda _path: None)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)  # no tick tells tmux
