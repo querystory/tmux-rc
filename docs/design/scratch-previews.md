@@ -29,14 +29,15 @@ what someone meant to show, and the folder (not a file) is the unit that has a t
 an author. Who made it is the part that turns a list into something navigable, so each
 folder says it in a `meta.json` (the pane, which tmux-rc already knows everything else
 about), and the transcripts are a fallback for folders from before that, or whose pane
-has closed. That search is a single `grep` over the transcripts active when the folder
-appeared, since Python's regex took seconds per gigabyte. A found author never changes, so
-its session id is written into the folder's `meta.json`, marked `generated` like a
-description: the search runs once per folder, not once per daemon restart, which had made
+has closed. That search is a single `grep` over the transcripts active from when the
+folder appeared to when its `meta.json` last named a pane, since Python's regex took seconds per gigabyte. A found author is written into
+the folder's `meta.json` with the pane it was found for, marked `generated` like a
+description: the search runs once per folder and claim (another pane named there is a
+session taking the page on, searched for from then), not once per daemon restart, which had made
 the first visit after each restart take seconds. A miss is remembered in memory only and
 retried after ten minutes, because agent-history indexes a session some time after it
-starts, but only for a day: a folder still unclaimed by then never will be, and retrying
-it grepped weeks of transcripts for seconds every ten minutes. No page waits for the
+starts, but only for a day after the folder appeared or its `meta.json` last changed: a
+folder still unclaimed by then never will be, and retrying it grepped weeks of transcripts for seconds every ten minutes. No page waits for the
 search: it runs in the background and the open gallery reloads once it finds an author,
 since on a busy machine it held a blank gallery for a minute to label a few cards. Until
 then a pane that may not be the writer's (Codex's shared daemon names one) is not shown

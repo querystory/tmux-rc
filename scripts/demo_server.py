@@ -259,7 +259,7 @@ def install() -> None:
         demo.seed_scratch(made := Path(os.environ["TMUXRC_SCRATCH_DIR"]))
         inodes |= {p.name: p.stat().st_ino for p in made.iterdir()}
         server.scratch.agent_history = SimpleNamespace(
-            writers=lambda _pattern, due: {n: demo.SCRATCH_WRITERS[n] for n in due
+            writers=lambda _pattern, due, **_: {n: demo.SCRATCH_WRITERS[n] for n in due
                                            if n in demo.SCRATCH_WRITERS},
             get_many=lambda ids: {e["session_id"]: e for e in demo.SCRATCH_WRITERS.values()
                                   if e["session_id"] in ids}, reconcile=lambda: None)

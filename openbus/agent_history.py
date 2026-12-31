@@ -343,20 +343,31 @@ def opened() -> dict[str, tuple[str, float]]:
     return first
 
 
-def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
+def _mtime(path) -> float:
+    """When the file at `path` last changed, 0 for none."""
+    try:
+        return os.stat(path).st_mtime if isinstance(path, str) else 0
+    except OSError:
+        return 0
+
+
+def writers(pattern: str, due: dict[str, float | tuple[float, float]],
+            pick=lambda _name, roots: roots[0], slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
-    appeared): the latest-started session active around that time whose transcript has a
-    match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
-    that was merely open then (and passed the link on) started before the one that wrote
-    it. One grep reads every transcript active at some name's time, and no other: Python's
+    appeared, or from when to when): the latest-started session active around then whose
+    transcript has a match of `pattern` (an ERE) ending in "/<name>". Latest, because a
+    long-lived session that was merely open then (and passed the link on) started before the
+    one that wrote it, unless `pick` (the name, its sessions latest first) chooses another, or
+    none. One grep reads every transcript active at some name's time, and no other: Python's
     re took seconds per gigabyte."""
     entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
     by_id = {e.get("session_id"): e for e in entries}
-    wanted = {}
+    wanted, spans = {}, {n: t if isinstance(t, tuple) else (t, t) for n, t in due.items()}
     for e in entries:
-        start, end = _when(e.get("started")) - slack, _when(e.get("last_active")) + slack
+        start, end = _when(e.get("started")) - slack, max(  # a live session's entry lags
+            _when(e.get("last_active")), _mtime(e.get("source"))) + slack
         if isinstance(e.get("source"), str) and (
-                names := {n for n, t in due.items() if start <= t <= end}):
+                names := {n for n, (lo, hi) in spans.items() if start <= hi and lo <= end}):
             for source in _transcripts(e):
                 wanted.setdefault(source, (e, names))
     if not wanted:
@@ -371,9 +382,37 @@ def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
         source, _, match = line.partition(b"\0")
         name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
         hits.add((source.decode(errors="replace"), name))
-    found: dict[str, dict] = {}
-    for source, (e, names) in wanted.items():  # the latest started wins
-        for name in names - found.keys():
-            if (source, name) in hits:
-                found[name] = _root(e, by_id)
-    return found
+    wrote = _wrote(pattern, {source for source, _ in hits})
+    found: dict[str, dict[str, dict]] = {}
+    for source, (e, names) in wanted.items():  # latest started first
+        for name in names:
+            if (source, name) in hits:  # a session and its subagent: once
+                root = _root(e, by_id)
+                was = found.setdefault(name, {}).setdefault(root["session_id"], {**root})
+                was["wrote"] = was.get("wrote") or (source, name) in wrote
+    return {n: hit for n, roots in found.items() if (hit := pick(n, list(roots.values())))}
+
+
+# A transcript line that writes a file, as agents do: a write tool, a patch, or a shell
+# command that puts a file somewhere. Only its line's mention of a folder makes a writer
+# of a session; a link, a curl or a question names it too.
+WRITES = (r'"name": ?"(Write|Edit|MultiEdit|NotebookEdit)"|apply_patch|\*\*\* (Add|Update) File'
+          r'|cat >|cat <<|\btee\b|\bcp\b|\bmv\b|\bmkdir\b|write_text|json\.dump|\brsync\b'
+          r'|>>? ?[^ ]*scratch')
+
+
+def _wrote(pattern: str, sources: set[str]) -> set[tuple[str, str]]:
+    """(source, name) of each mention of `pattern` on a line of `sources` that writes."""
+    out = set()
+    for source in sources:
+        try:
+            lines = subprocess.run(["grep", "-aE", "--", WRITES, source], capture_output=True,
+                                   timeout=60, check=False, env={**os.environ, "LC_ALL": "C"})
+            found = subprocess.run(["grep", "-oaE", "--", pattern], input=lines.stdout,
+                                   capture_output=True, timeout=60, check=False,
+                                   env={**os.environ, "LC_ALL": "C"}).stdout
+        except (subprocess.SubprocessError, OSError):
+            continue
+        out |= {(source, unquote(m.rpartition(b"/")[2].decode(errors="replace")))
+                for m in found.splitlines()}
+    return out
