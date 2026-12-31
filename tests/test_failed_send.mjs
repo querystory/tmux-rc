@@ -66,3 +66,22 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
     assert.equal(await page.evaluate(() => window.said.includes("Sent")), !left);
   }
 });
+
+// Send goes to the open pane the To chip names with nothing asked first, so a daemon still
+// starting (503) or a slow search for the page's author can't turn a send into "send again".
+// Lookups are counted from the tap: the page's opening may ask more than once.
+demoTest("Send goes to the chosen open pane while the page's lookup fails", async (api) => {
+  let asked = null;
+  const page = await api.open(demo.PHONE, "light", "#view=scratch", undefined, (page) =>
+    page.route("**/api/scratch/*/pane*", async (route) => asked === null ? route.continue()
+      : (asked++, route.fulfill({ status: 503, json: { detail: "the daemon is starting; try again" } }))));
+  await open(page);
+  await page.fill("#viewer-reply", "Use the stepped one");
+  const [to] = (await page.inputValue("#viewer-move")).split("@"), composed = [];
+  page.on("request", (r) => r.url().endsWith("/compose") && composed.push(r.url()));
+  asked = 0;
+  await page.click("#viewer-send");
+  await page.waitForFunction(() => document.querySelector("#viewer-status").textContent === "Sent");
+  assert.deepEqual(composed, [`${api.base}/api/panes/${encodeURIComponent(to)}/compose`]);
+  assert.equal(asked, 0);
+});
