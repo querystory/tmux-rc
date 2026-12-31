@@ -30,6 +30,7 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
+AHEAD = 100_000  # more numbers than a repository opens between two exports
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},
@@ -150,6 +151,7 @@ class Export:
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
         self._titles: tuple = (None, {})
+        self._fresh = False  # whether the titles are the PR file's as it was read last
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Find `refs` in the files, read again only if they changed or one of these was not
@@ -164,10 +166,12 @@ class Export:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
         one the export doesn't list, or can't be read for."""
         with self._lock:
+            self._fresh = False
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
                     self._titles = (seen, _titles(folder))
+                self._fresh = FILES[0] not in self._failed  # not an old copy standing in
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
@@ -185,6 +189,15 @@ class Export:
         filed under it, or an issue). The export is late, never missing one: so if it passed the
         number. Past it, a link may be to one too new for the export, so it stays."""
         return number <= self.newest.get(repo.lower(), number - 1)
+
+    def disowns(self, repo: str, number: int) -> bool:
+        """Whether a PR the titles don't list is none at all: one far past the newest they list
+        (a commit hash read as a PR), from a bucket's file, published whole (a folder's may be
+        half written), as read just now. Above the newest by less, it may be too new for them."""
+        with self._lock:
+            numbers = [n for r, n in self._titles[1] if r == repo.lower()]
+            return self._fresh and bool(numbers) and self.source.startswith("gs://") \
+                and number > max(numbers) + AHEAD
 
     @property
     def failed(self) -> bool:

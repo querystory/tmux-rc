@@ -117,7 +117,7 @@ def _offers(screen, offers, **more):
 def test_bootstrap_shapes_result_and_flags_history():
     r = bootstrap(
         _pane(),
-        "…",
+        "… gh pr create: #245",
         _llm(
             {
                 "name": "  tmux-rc overhaul  ",
@@ -610,7 +610,8 @@ def test_working_prs_are_validated_bounded_and_deduped():
         {"repo": "example-org/example-app", "number": 0},
         "junk",
     ] + [{"repo": "querystory/tmux-rc", "number": n} for n in range(1, 12)]
-    r = classify(_pane(), "shipped example-org/example-app#4955", _llm(
+    screen = "shipped example-org/example-app#4955, " + " ".join(f"#{n}" for n in range(1, 12))
+    r = classify(_pane(), screen, _llm(
         {"activity": "running", "working_prs": raw}), repository="querystory/tmux-rc")
     assert r["working_prs"][0] == {"repo": "example-org/example-app", "number": 4955}
     assert len(r["working_prs"]) == 8
@@ -647,6 +648,21 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
                  repository="acme/shop-app", known=("acme/Demo",))
     assert {"repo": "acme/demo", "number": 212} in r["working_prs"]
     assert {"repo": "acme/ops-scripts", "number": 212} not in r["working_prs"]
+
+
+def test_a_short_sha_of_digits_is_no_working_pr():
+    # The model read the pushed commit's short sha, all digits up front, as a PR number.
+    # Another script's digits, or its text beside a number, still name a PR.
+    screen = ("Pushed paste-images (481302e) to origin; opened #57.\n"
+              "main is at 90e1f3a. PR58, #５９ next, PR #60を開きました")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (481302, 57, 90, 58, 59, 60)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}),
+                 repository="acme/shop-app")
+    assert [p["number"] for p in r["working_prs"]] == [57, 58, 59, 60]
+    # Nor does a qualified reference to a commit cite the number it starts with.
+    r = classify(_pane(), "npm install acme/shop-app#481302e", _llm(
+        {"activity": "idle", "working_prs": guessed[:1]}), repository="acme/shop-app")
+    assert not r.get("working_prs")
 
 
 def test_gh_hint_url_grounds_no_working_pr():

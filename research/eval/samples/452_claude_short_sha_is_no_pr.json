@@ -1,0 +1,12 @@
+{
+  "description": "A Claude pane in its repo's checkout pushed a branch and opened a PR. The pushed commit's short hash starts with six digits (481302e) and main's hash is quoted too; only the PR it opened is its work, never a number read out of a commit hash.",
+  "current_command": "claude",
+  "repository": "acme/shop-app",
+  "capture": "> add pasting images to the order notes box, then open a PR\n\n● Bash(git push -u origin paste-images)\n  ⎿ To github.com:acme/shop-app.git\n     * [new branch]      paste-images -> paste-images\n\n● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n\n● Pushed paste-images (481302e) to origin and opened #57. main is at 90e1f3a; the branch merges cleanly.\n\n✻ Worked for 1m 12s\n\n>\n  ? for shortcuts",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "working_prs": [{"repo": "acme/shop-app", "number": 57}],
+    "headline": "Opened PR 57 for pasting images into order notes"
+  }
+}

@@ -254,6 +254,28 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
+def test_a_number_far_past_a_buckets_newest_is_missing(bucket, monkeypatch, tmp_path):
+    """A link to a number that is no PR (a commit hash read as one) goes: one far past the
+    newest a bucket's export lists. One just past it may be too new for it, and stays; and a
+    folder's export may be half written, so it proves nothing."""
+    export = bucket.export
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) == {
+        "title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 1 + pr_export.AHEAD) is None
+    export._failed["activity.csv"] = "refused"  # the board's file alone
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD)["state"] == "MISSING"
+    export.old, export._failed["github_prs.csv"] = True, "refused"  # its copy from before
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) is None
+    (tmp_path / "github_prs.csv").write_text(ROW)
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
+    export = Export(tmp_path / "copy")
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) is None
+
+
 def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_path):
     (cut := tmp_path / "github_prs.csv").write_text(ROW[:-1])
     (whole := tmp_path / "whole.csv").write_text(ROW)
@@ -269,6 +291,7 @@ def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
     bucket.generation, bucket.now = 2, bucket.now + 3600
     assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
     assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
+    assert not bucket.export.disowns("example-org/garden", 2 + pr_export.AHEAD)  # from before
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
