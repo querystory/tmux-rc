@@ -203,6 +203,11 @@ quiet = len(drawn) == n and 'data-t="1577923200"' not in c.get("/scratch/").text
 server._redraw()
 print(int(quiet and len(drawn) == n + 1 and 'data-t="1577923200"' in c.get("/scratch/").text
           and c.get(f"/scratch/?seen={was}").status_code == 200 and asks[:2] == [False, True]))
+# Opened from a pane's Links it is drawn for that pane, under the kept one's tag: an open
+# copy reloads only on a change
+n, own = len(drawn), c.get("/scratch/?pane=%251").text
+print(int(len(drawn) == n + 1 and f"seen={tag()}&" in own
+          and c.get(f"/scratch/?seen={tag()}").status_code == 204))
 """
 
 
@@ -246,7 +251,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1]
 
 
 RESTART = """

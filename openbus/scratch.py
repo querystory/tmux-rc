@@ -592,15 +592,37 @@ def named(root: Path, name: str, *, fresh: bool = False) -> dict | None:
 
 
 def maker(root: Path, name: str, states: list[dict],
-          pane_of=lambda _entry: None) -> dict | None:
+          pane_of=lambda _entry: None, owner=lambda _item: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
-    the one it was moved to, else its maker as the gallery finds it (resolve), only where
-    that is sure, never a Codex meta.json's pane that no transcript confirms."""
-    if not (item := named(root, name)):
+    the one it was moved to, else the pane its writer session runs in now, found by session
+    id (resolve). A pane id alone is never a target: tmux deals ids out again after a
+    restart, and a Codex daemon hands its own to every session it serves. No writer found
+    in a pane, its `owner` (a side-by-side run's agent, side_by_side.owner) if any, else no
+    target: the viewer offers the pane chooser."""
+    def folder() -> int | None:  # which folder has the name now
+        with suppress(OSError):
+            return (root / name).stat().st_ino
+        return None
+    # From disk (the index may still hold one since replaced), and only while one folder
+    # has the name, from before its meta.json is read until after the writer's lookup.
+    first = folder_name(name) and folder()
+    if not (first and (item := named(root, name, fresh=True)) and item["inode"] == first):
         return None
     # waits for the author's search: a message must not go to the wrong agent
-    panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else None
+    pane = _target(item, resolve([item], states, [], pane_of, wait=True), owner)
+    return pane if folder() == first else None
+
+
+def _target(i: dict, panes: dict, owner) -> dict | None:
+    """The open pane (its state) a resolved page belongs to: its writer's, found by session
+    id, else its `owner`'s (maker)."""
+    return panes.get(i["pane"]) if i["sure"] else owner(i)
+
+
+def _under(i: dict, panes: dict, owner) -> str | None:
+    """The pane a resolved page is listed under, in that pane's Links and the gallery it opens
+    (?pane=): the one its viewer sends to, else the pane named while it stands."""
+    return (_target(i, panes, owner) or {}).get("pane_id") or i["pane"]
 
 
 def about(root: Path, name: str) -> str | None:
@@ -768,8 +790,10 @@ def daemon_panes() -> set[str]:
     """The panes the running Codex app-server daemons were started from: the TMUX_PANE
     they inherited, which every Codex session's tool calls report as their own. Only a
     daemon started under this tmux server counts (the server pid in its TMUX), since pane
-    ids repeat across servers. Read afresh at most every DAEMONS seconds: walking /proc
-    takes tens of ms, and every card, overview and viewer bar resolves."""
+    ids repeat across servers, or under one gone since: a tmux restart deals its pane id to
+    some pane of this server, which that daemon's sessions go on naming. Read afresh at
+    most every DAEMONS seconds: walking /proc takes tens of ms, and every card, overview
+    and viewer bar resolves."""
     if time.monotonic() - _daemons[0] > DAEMONS:
         found, server = set(), tmux.server_uid().rpartition(":")[2]
         with suppress(OSError):  # no /proc: no daemon to know of
@@ -780,10 +804,22 @@ def daemon_panes() -> set[str]:
                     continue
                 env = dict(kv.partition("=")[::2]
                            for kv in tmux.proc_read(pid, "environ").split("\0"))
-                if env.get("TMUX_PANE") and env.get("TMUX", "").split(",")[1:2] == [server]:
+                started = env.get("TMUX", "").rsplit(",", 2)[1:2]  # socket,pid,session
+                if env.get("TMUX_PANE") and started and started[0].isdigit() and (
+                        started == [server] or _gone(started[0], pid)):
                     found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]
+
+
+def _gone(server: str, daemon: str) -> bool:
+    """Whether the tmux server `daemon` was started under has exited: no process at its
+    pid, a zombie not reaped yet, another program, or a server younger than the daemon."""
+    if not (born := tmux.proc_stat(daemon)[19:20]):  # the daemon exited meanwhile: no word
+        return False
+    stat = tmux.proc_stat(server)
+    return (len(stat) < 20 or stat[0] == "Z" or int(stat[19]) > int(born[0])
+            or not tmux.proc_read(server, "comm").startswith("tmux"))
 
 
 def server_of(pane: dict) -> str | None:
@@ -908,12 +944,13 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     searching = _writers(listed, wait=wait)
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
+    live = dict(running)  # each a liveness scan's word, which side_by_side.owner reuses
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {}
+        s, i["writer"] = running.get(i["session_id"]) or {}, live.get(i["session_id"])
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
@@ -929,7 +966,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
                   and i["name"] not in bound)  # a pane the page was moved to stands as chosen
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
-        i["sure"] = bool(at) if located else i["pane"] in sure and not missed
+        i["sure"] = bool(at) and located  # its writer's pane, found by session id
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
@@ -979,13 +1016,16 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> list[dict]:
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
+            pane_of=lambda _entry: None, owner=lambda _item: None) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
-    long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane."""
+    long as they exist: matched as the gallery's cards are (resolve), so one made before a
+    restore still finds the session in its new pane, and to the pane the viewer sends to
+    (maker, `owner` as for it), else the pane named while it stands."""
     listed = items(root)
-    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
-    return [thumbed(i) for i in listed if i["pane"] == pane]
+    # the app keeps this list a minute: whole, or not yet
+    panes = resolve(listed, states, profiles, pane_of, wait=True)
+    return [thumbed(i) for i in listed if _under(i, panes, owner) == pane]
 
 
 def thumbed(i: dict) -> dict:
@@ -1004,17 +1044,21 @@ def _thumb(i: dict) -> str:
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False,
-         listed: list[dict] | None = None, seen: str | None = None) -> str:
+         listed: list[dict] | None = None, seen: str | None = None,
+         owner=lambda _item: None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
     `publishing`, with Publish and Unpublish (scratch_publish.configured); `seen`, the
-    open gallery's tag if not tag's."""
+    open gallery's tag if not tag's; `owner` as for made_by, so the cards a pane's Links
+    opens it on are that pane's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
-    resolve(listed, states, profiles, pane_of)
+    panes = resolve(listed, states, profiles, pane_of)
+    for i in listed:
+        i["listed"] = _under(i, panes, owner)
     seen = seen or tag(unresolved, states)  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
@@ -1072,7 +1116,7 @@ def _card(i: dict) -> str:
         f'<span class="badge {i["state"]}">{label}</span>' if i.get("updating") else "")
     words = " ".join([i["title"], i["description"], i["who"], i["where"]]).lower()
     return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
-            f' data-pane="{e.get("pane", "")}">'
+            f' data-pane="{e.get("listed") or ""}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'
             f'<h2><a href="{e["href"]}"'
             + (f' aria-label="{e["title"]}: {label}"' if label else "")  # the thumb's

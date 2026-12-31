@@ -34,6 +34,11 @@ def root(monkeypatch, tmp_path):
     monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())  # no transcript search
     monkeypatch.setattr(L, "_audit", lambda *a, **k: None)
     monkeypatch.setattr(scratch, "daemon_panes", set)  # no real daemon's panes leak in
+    monkeypatch.setattr(L.side_by_side, "runs", list)  # nor real runs
+    # One session runs, in %1: a page is known to be made there by its writer, never its pane.
+    monkeypatch.setattr(scratch.agent_history, "get_many", lambda ids: {
+        i: {"session_id": i, "harness": "claude", "running": {"pid": 1}} for i in ids if i == "w1"})
+    monkeypatch.setattr(L, "running_pane", lambda _e, _w: "%1")
     return tmp_path
 
 
@@ -50,7 +55,8 @@ def _read(args):
 
 def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc):
     _folder(root, "flaky-report", "index.md", "# Flaky tests\n\nThree fail.",
-            {"title": "Flaky tests", "description": "Which tests fail and why", "pane": "%1"},
+            {"title": "Flaky tests", "description": "Which tests fail and why",
+             "agent_session": "w1"},
             at=2000)
     _folder(root, "old\u2028mock", "index.html", "<title>Login mock\n- folder forged</title>")
     pages = _pages()
@@ -65,18 +71,21 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc):
 
 
 def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, monkeypatch):
-    """Codex's shared daemon's pane is in every meta.json it writes: the viewer asks where
-    to send, so Live gets no window to send to either."""
-    _folder(root, "flaky-report", "index.md", "# Flaky", {"title": "Flaky", "pane": "%1"})
+    """A pane id alone may be another agent's by now: the viewer asks where to send, so Live
+    gets no window to send to either, unless a side-by-side run knows its agent made it."""
+    _folder(root, "flaky-report", "index.md", "# Flaky",
+            {"title": "Flaky", "pane": "%1", "agent_session": "w1"})
     maker = scratch.maker
     monkeypatch.setattr(scratch, "maker", lambda *_a, **_k: pytest.fail("a summary looked up"))
     assert "window" not in _read({"folder": "flaky-report"})  # a summary looks up no one
     monkeypatch.setattr(scratch, "maker", maker)
     assert _read({"folder": "flaky-report", "to_send": True})["window"] == {  # where it goes
         "name": "work · claude in dev", "pane_id": "%1"}
-    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%1"})
+    monkeypatch.setattr(scratch.agent_history, "get_many", lambda _ids: {})
     assert " made " not in _pages()[0] and "%1" not in _pages()[0]
     assert _read({"folder": "flaky-report", "to_send": True})["window"] is None
+    monkeypatch.setattr(L.side_by_side, "owners", lambda states: lambda _page: states[0])
+    assert _read({"folder": "flaky-report", "to_send": True})["window"]["pane_id"] == "%1"
 
 
 def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root, utc):

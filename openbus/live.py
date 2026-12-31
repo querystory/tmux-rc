@@ -45,6 +45,7 @@ from . import (
     push,
     scratch,
     scratch_sidecars,
+    side_by_side,
     telemetry,
     tmux,
     transcript,
@@ -1490,8 +1491,9 @@ def _read_scratch(args: dict, watcher, rec: dict) -> dict:
     page = {"title": item["title"]}
     if args.get("to_send"):  # where the scratch viewer sends about it now (scratch.maker),
         # waiting as it does; a page with no text has one too, and a summary skips the lookup
-        pane = scratch.maker(Path(root), folder, list(watcher.states),
-                             lambda e: running_pane(e, watcher))
+        states = list(watcher.states)
+        pane = scratch.maker(Path(root), folder, states, lambda e: running_pane(e, watcher),
+                             side_by_side.owners(states))
         digest = watcher.digest()
         window = pane and next((d for d in digest if d["pane_id"] == pane.get("pane_id")), None)
         page["window"] = window and {"name": _pane_name(window, digest),
