@@ -86,7 +86,8 @@ what makes Resume possible without agent-history, and survives a daemon restart.
 ran in. If the original pane is still there, is the same pane (same process), and is back
 at a shell prompt, the command is typed there, so the pane keeps its name and place.
 Otherwise a new window opens in the session's tmux session, or the first session there
-is. Resume refuses a session agent-history finds a live process for (its
+is. With no tmux server at all (after a reboot), Resume starts one, with a session of the
+saved name, as Restore does; a raw "no server" error from tmux helps no one. Resume refuses a session agent-history finds a live process for (its
 `live` scan, which an unindexed session can't slip past), or any while it can't answer, so one resumed by hand meanwhile is never started twice, and
 Stops and Resumes run one at a time, so two taps can't, nor
 can one Stop turn a pane's input back on while another still reads its prompt.
