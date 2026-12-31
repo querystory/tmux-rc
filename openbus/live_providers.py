@@ -21,10 +21,10 @@ import math
 import os
 import re
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
-from . import agent_history, llm, scratch
+from . import agent_history, llm, llm_compatible, scratch
 from .config import json_list
 
 logger = logging.getLogger(__name__)
@@ -48,10 +48,11 @@ _BACKEND_NAME = {
     "azure-openai": "Azure",
     "vertex-chat": "Vertex",
     "anthropic": "Anthropic",
+    "openrouter-chat": "OpenRouter",
 }
 # Request/response chat models (live_chat.py): they answer typed turns and nothing else,
 # while every other backend is a voice session.
-_CHAT = {"vertex-chat", "anthropic"}
+_CHAT = {"vertex-chat", "anthropic", "openrouter-chat"}
 
 
 class Split(NamedTuple):
@@ -92,7 +93,7 @@ class LiveModel:
 
     @property
     def needs(self) -> tuple[str, ...]:
-        return _NEEDS[self.backend]
+        return _NEEDS.get(self.backend, ())  # OpenRouter's entries exist only while it is in use
 
     @property
     def hint(self) -> str:
@@ -120,7 +121,8 @@ class LiveModel:
     @property
     def unavailable(self) -> str | None:
         """Why it can't be offered — the credentials it still needs — or None."""
-        missing = [v for v in self.needs if not any(map(os.environ.get, v.split("|")))]
+        missing = [v for v in self.needs
+                   if not any(os.environ.get(n, "").strip() for n in v.split("|"))]
         return f"No credentials: set {', '.join(missing).replace('|', ' or ')}" if missing else None
 
     def available(self) -> bool:
@@ -184,13 +186,29 @@ _CHAT_DEFAULT = [
 ]
 
 
+# Text's model while OpenRouter's key is in use and no chat entry has a key of its own. Voice is
+# GPT-Live, which is never in the table (live.offered).
+OPENROUTER_CHAT = LiveModel("Gemini 3 Flash", "google/gemini-3-flash-preview", "openrouter-chat",
+                            _CHAT_DEFAULT[0].rates)
+
+
 def models() -> list[LiveModel]:
-    """The configured table. Re-read per call (cheap) so it tracks env like enabled()."""
-    table = json_list("TMUXRC_LIVE_MODELS", _DEFAULT, _coerce)
+    """The configured table. Re-read per call (cheap) so it tracks env like enabled(). With
+    OpenRouter in use the defaults are what needs no key but its own."""
+    routed = llm_compatible.openrouter_key()
+    default = [] if routed else _DEFAULT
+    table = json_list("TMUXRC_LIVE_MODELS", default, _coerce)
     if len({m.label for m in table}) != len(table):
         logger.warning("TMUXRC_LIVE_MODELS has duplicate labels; using defaults")
-        table = _DEFAULT
-    return table if any(m.text for m in table) else table + _CHAT_DEFAULT
+        table = default
+    if not any(m.text for m in table):
+        table = table + [m for m in _CHAT_DEFAULT if not routed or m.available()]
+    if routed and not any(m.text and m.available() for m in table):
+        chat = OPENROUTER_CHAT
+        while any(m.label == chat.label for m in table):  # a label is its owner's (live.offered)
+            chat = replace(chat, label=f"{chat.label} (OpenRouter)")
+        table = [*table, chat]
+    return table
 
 
 # Named keys press_key can send — a fixed whitelist, mapped to the tmux key names
@@ -445,7 +463,8 @@ class Event:
     """One provider-neutral thing the model did. `kind` is one of: audio (24 kHz PCM16 in
     `data`), transcript (`role` user|model + `text`), tool_call (`call`), turn_complete,
     interrupted (the user barged in — stop playback), usage (`usage`: a Split of token
-    counts, CUMULATIVE for the connection; the *_in fields EXCLUDE the cached ones)."""
+    counts, CUMULATIVE for the connection; the *_in fields EXCLUDE the cached ones, and
+    `cost` their USD so far where the provider says it, in place of the entry's rates)."""
 
     kind: str
     data: bytes | None = None
@@ -453,6 +472,7 @@ class Event:
     text: str | None = None
     call: ToolCall | None = None
     usage: Split | None = None
+    cost: float | None = None
     new_segment: bool = False  # a user transcript beginning a new utterance, where known
 
 

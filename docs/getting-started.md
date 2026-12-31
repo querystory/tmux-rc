@@ -11,24 +11,50 @@ direct dashboard controls.
 
 Install tmux 3.4 or newer, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/).
 Keep an existing tmux session running, or start one and launch your preferred agent.
-Get a Gemini API key from [aistudio.google.com](https://aistudio.google.com/apikey)
-(no Google Cloud project needed), then run:
+Get a key from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys), then, in a
+terminal outside tmux (a model reads every tmux pane, so it would read a key typed in one):
 
 ```bash
-GEMINI_API_KEY=your-key uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+export OPENROUTER_API_KEY=your-key
+uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 ```
 
 Open `http://127.0.0.1:18030/m` on that machine. The key powers the parse model (Gemini
-Flash Lite) behind pane summaries, Needs-you answers and copy blocks. The free tier works
-for trying it out, but Google may use free-tier requests to improve its products, and your
-pane text is what gets sent, so enable billing on the key for private work.
+Flash Lite) behind pane summaries, Needs-you answers and copy blocks, and turns on chat and
+voice, with GPT-Live 1.2. The text of your panes then goes through OpenRouter to Google, and what
+a voice call says of them to OpenAI. If OpenRouter refuses the voice, attach an OpenAI key at
+[openrouter.ai/settings/integrations](https://openrouter.ai/settings/integrations), or set
+`OPENAI_API_KEY` as well: voice then goes straight to OpenAI, and the rest stays on OpenRouter.
 
-No key? `TMUXRC_NO_LLM=1` in place of `GEMINI_API_KEY` runs heuristics-only: basic
-activity and prompt detection, no summaries or answers.
+No key? This runs heuristics-only: basic activity and prompt detection, no summaries, answers,
+Chat or Voice.
+
+```bash
+TMUXRC_NO_LLM=1 TMUXRC_LIVE_MODE=0 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+```
+
+## Use your own provider keys directly
+
+To keep your panes' text off OpenRouter, give tmux-rc a Gemini key, a Google Cloud project or a
+compatible endpoint. With any one of them set, nothing goes to OpenRouter, even if its key is
+set too. Again in a terminal outside
+tmux, so no pane shows the keys:
+
+```bash
+export GEMINI_API_KEY=your-key       # summaries, answers and chat
+export OPENAI_API_KEY=your-key       # optional: voice with GPT-Live
+export TMUXRC_LIVE_MODE=1            # chat and voice
+uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+```
+
+A Gemini key comes from [aistudio.google.com](https://aistudio.google.com/apikey), with no
+Google Cloud project needed. Its free tier works for trying it out, but Google may use
+free-tier requests to improve its products, and your pane text is what gets sent, so enable
+billing on the key for private work.
 
 ## Use Vertex AI instead
 
-Alternatively, use Vertex AI: configure a Google Cloud project and durable credentials as
+Or reach Gemini on Vertex AI: configure a Google Cloud project and durable credentials as
 described in [Vertex authentication](design/durable-vertex-auth.md), then supply these
 environment variables (Vertex is used whenever `GOOGLE_CLOUD_PROJECT` is set):
 

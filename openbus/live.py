@@ -41,6 +41,7 @@ from . import (
     live_providers,
     live_record,
     llm,
+    llm_compatible,
     plan_usage,
     push,
     scratch,
@@ -62,13 +63,14 @@ router = APIRouter()
 
 
 def enabled() -> bool:
-    """Whether Live Mode (voice) is turned on. OFF by default: the voice UX is still
+    """Whether Live Mode (voice) is turned on. OFF by default, but on while OpenRouter's key is
+    in use, since that one line is meant to be the whole setup: the voice UX is still
     being tuned, so it ships dark — the classify/marking improvements it rides in with
     (dim/placeholder markers, window_index) help the phone cards regardless. Flip on with
     TMUXRC_LIVE_MODE=1, then restart the daemon: .env is loaded once at process start
     (python-dotenv), so a StatReload does NOT re-read it — a full restart does. Read from
     os.environ per-call (not cached) so an env change is picked up without a code edit."""
-    return env_flag("TMUXRC_LIVE_MODE")
+    return env_flag("TMUXRC_LIVE_MODE", "1" if llm_compatible.openrouter_key() else "")
 
 
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
@@ -114,11 +116,12 @@ class _LiveUsage:
     def __init__(self, rates: live_providers.Split) -> None:
         self.rates = rates
         self.split = live_providers.Split(*[0] * len(rates))
+        self.billed: float | None = None
 
-    def set(self, split: live_providers.Split) -> None:
-        """Take the provider's latest CUMULATIVE Split — overwrite, don't sum: the last
-        event of a connection carries its totals."""
-        self.split = live_providers.Split(*split)
+    def set(self, split: live_providers.Split, billed: float | None = None) -> None:
+        """Take the provider's latest CUMULATIVE Split, and its own price where it says one:
+        overwrite, don't sum: the last event of a connection carries its totals."""
+        self.split, self.billed = live_providers.Split(*split), billed
 
     @property
     def cached(self) -> int:
@@ -137,6 +140,8 @@ class _LiveUsage:
         return self.split.text_out + self.split.audio_out
 
     def cost(self) -> float:
+        if self.billed is not None:
+            return self.billed
         return sum(n / 1e6 * rate for n, rate in zip(self.split, self.rates, strict=True))
 
 
@@ -2011,7 +2016,7 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
     try:
         async for ev in session.events():
             if ev.kind == "usage":
-                meter.usage.set(ev.usage)
+                meter.usage.set(ev.usage, ev.cost)
             elif ev.kind == "tool_call":
                 meter.note(f"[typed] {ev.call.args}")
                 await then(_handle_tool_call(  # the request it came in, however long it waits
@@ -2206,8 +2211,9 @@ def offered() -> list[live_providers.LiveModel]:
     # is two chances for the halves to disagree.
     table = live_providers.models()
     menu = [m for m in table if m.available()]
-    if os.environ.get("OPENAI_API_KEY") and all(m.label != gpt_live.ENTRY.label for m in table):
-        menu.insert(0, gpt_live.ENTRY)
+    if (voice := gpt_live.entry()) and all(m.label != voice.label for m in table):
+        own = voice is not gpt_live.ENTRY and any(not m.text for m in menu)
+        menu.insert(len(menu) if own else 0, voice)  # by OpenRouter, never ahead of their own
     return menu
 
 
@@ -2262,8 +2268,8 @@ async def live_mode(websocket: WebSocket) -> None:
     # Which runner, decided by identity rather than by re-reading the label: `offered()`
     # already settled who owns this pick, including a table entry that claimed the
     # adapter's label.
-    use_gpt = model is gpt_live.ENTRY
-    if dive and not use_gpt:
+    use_gpt = model is gpt_live.ENTRY or model is gpt_live.VIA_OPENROUTER
+    if dive and model is not gpt_live.ENTRY:  # it goes straight to OpenAI
         await websocket.close(code=1008, reason="Dive needs GPT-Live")
         return
     await websocket.accept()

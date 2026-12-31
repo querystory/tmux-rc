@@ -23,10 +23,13 @@ TMUXRC_NO_LLM=1 uv run --no-sync python -m openbus.server
 Open <http://127.0.0.1:18030> on the Mac. You should see your panes. Stop the server with
 Ctrl-C before you set up the service below, since both use port 18030.
 
-`TMUXRC_NO_LLM=1` leaves out summaries and suggested answers. To turn them on, add a
-[Gemini key](https://github.com/querystory/tmux-rc#quick-start) or
-[Vertex AI](getting-started.md#use-vertex-ai-instead). Either one sends the text of your panes
-to Google.
+`TMUXRC_NO_LLM=1` leaves out summaries and suggested answers. To turn them on, put
+`OPENROUTER_API_KEY=your-key` in `~/.config/tmux-rc/openai.env`, which the service below reads
+too, and run it again without `TMUXRC_NO_LLM`. Create that file as step 3 of the
+[clone install](https://github.com/querystory/tmux-rc#install-it-from-a-clone) does, so only you can read it. The text of your panes then goes through
+OpenRouter to Google. To send it straight to Google, use
+[your own keys](getting-started.md#use-your-own-provider-keys-directly) or
+[Vertex AI](getting-started.md#use-vertex-ai-instead) instead.
 
 Start tmux from your own terminal rather than from tmux-rc. tmux-rc looks for agents first on
 the PATH tmux was started with.
@@ -36,7 +39,8 @@ the PATH tmux was started with.
 `make install-units` is for Linux: it needs systemd. On a Mac, use a LaunchAgent, which starts
 when you log in and restarts the daemon if it exits.
 
-1. Put your settings in the checkout's `.env`, not in the LaunchAgent. The service does not see
+1. Put your settings in the checkout's `.env`, and model keys in `~/.config/tmux-rc/openai.env`,
+   not in the LaunchAgent. The service does not see
    variables your shell exports, and a value set in the LaunchAgent overrides `.env`. With no
    model configured, add `TMUXRC_NO_LLM=1`.
 

@@ -88,6 +88,40 @@ Protocol references: [WebSockets](https://developers.openai.com/api/docs/guides/
 [delegation](https://developers.openai.com/api/docs/guides/live-delegation), and
 [session lifecycle](https://developers.openai.com/api/docs/guides/live-conversations).
 
+### Through OpenRouter
+
+With `OPENROUTER_API_KEY` and no provider of the user's own reading the panes, Live Mode is on
+without its flag, chat runs Gemini 3 Flash there, and voice is the same GPT-Live 1.2 at
+OpenRouter's realtime endpoint (alpha). One rule decides it for the whole daemon
+(`llm_compatible.openrouter_key`): with Vertex, a Gemini key or a compatible endpoint set,
+OpenRouter is not used for anything, not even a job that provider doesn't do. Filling such gaps
+would be convenient, but would quietly send pane text where its owner chose not to. A key that
+reads no panes (OpenAI, Anthropic, Azure) says nothing about that, so it does its own job, voice
+or chat, and OpenRouter the rest.
+
+OpenRouter has refused GPT-Live to accounts with no OpenAI key of their own attached. tmux-rc
+does not check for one: it always offers the voice, connects, and explains a refusal if one
+comes, so it works unchanged the day OpenRouter stops refusing. No other voice model stands in.
+A [Dive](dive-mode.md) starts over WebRTC straight at OpenAI, so it needs `OPENAI_API_KEY`.
+
+The voice's backend differs from the direct one. OpenRouter refuses OpenAI's managed backend to
+accounts that attach their own key, caps it at 16,384 characters of instructions (about our
+prompt before any pane), and gives it no newer panes once a call starts. So the voice hands work
+to tmux-rc (client delegation), and the chat model does it: same prompt, tools, guarded
+dispatcher and audit.
+
+A handoff says only that something was asked. The request is everything said since the last one,
+taken 0.4 s after the user's words stop coming, since the last of them trail the handoff. With
+nothing new said, nothing is done. Slicing the transcript by the handoff's time on the audio
+clock was tried instead: it kept apart two requests said in one breath, but could cut the last
+word off, and needed a rule for every caption that came late or untimed. The cost of this one is
+that someone who talks on without a pause waits until they do, and is heard as making one request. The voice gets no pane hints here:
+GPT-Live has captioned one as the user's words, and those are what this backend acts on.
+
+The cost is $0.05/min plus the price OpenRouter reports for each backend call. What it gives
+up next to a direct OpenAI key: one more hop, that short wait on each request, a voice that
+knows the panes only by asking, and an alpha endpoint that can change without notice.
+
 ## Why voice, why now
 
 tmux-rc already solved *observation* (cards, summaries, the live frame stream) and

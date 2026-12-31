@@ -17,7 +17,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import accounts, agent_move, expunge, llm, llm_compatible, side_by_side, tmux, transcript
+from . import accounts, agent_move, expunge, llm, side_by_side, tmux, transcript
 from .agents import AGENTS, PROCESS_TOOLS
 from .classify import _load_prompt
 
@@ -316,7 +316,7 @@ def daemon_vendor() -> str | None:
     while the model is off."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
-    endpoint = llm_compatible.classifier_endpoint()
+    endpoint = llm.endpoint()
     if endpoint is not None:
         return f"{endpoint.base_url.netloc or endpoint.api} ({endpoint.model})"
     return f"Google Gemini ({llm._MODEL})"  # noqa: SLF001 - single source of configured model
