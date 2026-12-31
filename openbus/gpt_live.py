@@ -61,6 +61,12 @@ OPENROUTER_SAYS = {
     "credit_balance_exhausted": "The OpenAI key attached to your OpenRouter account has no credit "
                                 "left. Top it up at platform.openai.com",
 }
+# The backend holds 128 messages and 4 MB of ours, and never lets go of a message. A tool's result
+# is in the way only until the reply that reads it, but there must be room, or the call is stuck:
+# so messages have a share, and all the results one reply reads have the rest, in a Dive the larger
+# one, for their pictures. Their text is short enough that so many fit, even as \u escapes.
+MESSAGES, RESULTS, MESSAGE_BYTES = 120, 8, 3_000_000
+DIVE_MESSAGE_BYTES, DIVE_RESULT_BYTES = 1_500_000, 2_500_000
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
@@ -213,8 +219,9 @@ waiting or cancelled settles it, until a later line of theirs asks for it again.
 DIVE_SCREEN = """
 On screen now, one control or line of text each, as `number role "name" [state]`. (below) and
 (above) are scrolled out of view, and can still be clicked. This is always current: after a ui call
-it is the screen that call left. A page's own words are in the pictures that follow each call: one
-of each page it opened, and last the screen it left.
+it is the screen that call left. A page's own words are in the pictures each call returns: one
+of each page it opened, and last the screen it left. When they are too many, a note stands in place
+of the oldest: you have not seen those pages, so open each one you need in a call of its own.
 
 """
 UI_TOOL = {
@@ -472,6 +479,8 @@ class Session:
         # that pile in its context it chatted instead of delegating a request it misheard.
         self.pane_hints = {} if dive else self._hints()
         self.last_context = {}
+        self.messages = self.held = 0  # in the backend for good, and their bytes
+        self.owed = self.room = 0  # results the next reply still waits for, and bytes left for them
         self.prompt, self.telling = "", None  # what was last sent as a Dive's backend's
         # delegation id -> up to where on the call's clock it goes (Dive.order). A caption and a
         # handoff both keep to its 200 ms steps, so no caption lies across a handoff.
@@ -525,12 +534,22 @@ class Session:
         tools, and the frontend voices the result."""
         if self.closing:
             return
+        if not await self._message(text, images):
+            raise asyncio.QueueFull("Too much for one call; not sent. Send less, or call again")
         if self.dive:
             self.dive.heard("User", text, new=True)
             self.orders[None] = self.dive.said_at
-        await self.send({"type": "response.item.create",
-                         "item": live_providers.openai_message("user", text, images)})
         await self.send({"type": "response.create"})
+
+    async def _message(self, text, images=()) -> bool:
+        """Give the backend a message, if it has room."""
+        item = live_providers.openai_message("user", text, images)
+        held = self.held + len(json.dumps(item))
+        if fits := self.messages < MESSAGES and held <= (
+                DIVE_MESSAGE_BYTES if self.dive else MESSAGE_BYTES):
+            self.messages, self.held = self.messages + 1, held
+            await self.send({"type": "response.item.create", "item": item})
+        return fits
 
     async def send_context(self, text):
         """The seam's ambient-context verb. No turn_complete to pass on: GPT-Live delegates
@@ -579,10 +598,11 @@ class Session:
         self.pane_hints = hints
 
     async def _tell_backend(self, text, *, snapshot):
-        await self.send({"type": "session.update", "session": {"delegation": {
-            "type": "responses", "responses": {"instructions": text}}}} if snapshot
-            else {"type": "response.item.create",
-                  "item": live_providers.openai_message("user", text)})
+        if snapshot:
+            await self.send({"type": "session.update", "session": {"delegation": {
+                "type": "responses", "responses": {"instructions": text}}}})
+        else:  # with no room left, the next snapshot shows it
+            await self._message(text)
 
     async def _tell(self) -> None:
         await asyncio.sleep(0.2)  # a few captions at a time
@@ -657,16 +677,18 @@ class Session:
         own providers and calls this, so the adapter answers to that name and shape."""
         if self.closing:
             return
-        await self.send({"type": "response.item.create",
-                         "item": live_providers.openai_tool_result(call, payload)})
-        if self.dive:
+        item = live_providers.openai_tool_result(call, payload)
+        if self.dive:  # its pictures inside it, as they would stay for good in a message
             shots, self.dive.shots = self.dive.shots, []
-            for n, jpeg in enumerate(shots, 1):  # one by one: together they can be too much
-                await self.send({"type": "response.item.create", "item": (
-                    live_providers.openai_message(
-                        "user", f"What that ui call showed, not sent by the user: {n} of "
-                        f"{len(shots)}, the last being the screen it left.",
-                        [("image/jpeg", jpeg)]))})
+            item["output"] = live_providers.openai_message(
+                "user", item["output"], [("image/jpeg", jpeg) for jpeg in shots])["content"]
+            for n in range(len(shots)):  # more than its part of the room: the oldest go
+                if len(json.dumps(item)) > self.room // self.owed:
+                    item["output"][n] = {"type": "input_text", "text": "(No room for this picture:"
+                                         " to see it, open its page in a call of its own.)"}
+            self.room -= len(json.dumps(item))
+            self.owed -= 1
+        await self.send({"type": "response.item.create", "item": item})
 
     def account(self, event):
         self.meter.usage.update(event)
@@ -795,6 +817,9 @@ class Session:
                 self.dive.wanted.clear()
             if self.dive:
                 self.dive.order, self.dive.more = (delegation, self.orders.get(delegation, 0)), 0
+            if len(calls) > RESULTS:  # before any runs, as their results could not all be given
+                raise ProviderError({"code": "too_many_tool_calls"})
+            self.owed, self.room = len(calls), DIVE_RESULT_BYTES
             for item in calls:
                 if self.closing:
                     return

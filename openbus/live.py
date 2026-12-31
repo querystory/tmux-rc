@@ -1972,8 +1972,8 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                 try:  # handed over first: a chat session with a full queue refuses the turn
                     await (session.send_text(labelled, images) if images
                            else session.send_text(text))
-                except asyncio.QueueFull:
-                    busy = "Still answering earlier turns; not sent"
+                except asyncio.QueueFull as full:
+                    busy = str(full) or "Still answering earlier turns; not sent"
                     await websocket.send_json({"type": "error", "refused": True, "message": busy})
                     continue
                 meter.keep_images(images)
