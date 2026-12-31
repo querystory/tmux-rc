@@ -32,6 +32,10 @@ JSON. It then scores the candidate against the sample's blessed `expected`:
   A sample PASSES only if structured fields match AND the judge agrees. Both signals
   are surfaced so a failure tells you which half broke.
 
+  A `"bootstrap": true` sample instead runs the session-summary read
+  (`openbus.classify.bootstrap` under `openbus/bootstrap_prompt.txt`) and grades only
+  its `summary`, with a judge prompt of its own (`_SUMMARY_JUDGE_SYSTEM`).
+
 This module holds the reusable machinery; `__main__.py` is the CLI. The single
 model-call helper (`run_classifier`) is the DRY consolidation of the three prior
 one-offs (research/probe.py `_parse`, validate_question_overfire `_classify`, the 3.5
@@ -40,6 +44,7 @@ bench) — one place that assembles the production payload and calls the model.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -81,6 +86,7 @@ class Sample:
     turn_live: bool | None = None  # Codex's rollout has a turn open, as the watcher reads it
     processes: tuple[str, ...] = ()  # the process tree under the pane, argv space-joined
     summary_language: str | None = None
+    bootstrap: bool = False  # run the session-summary read (classify.bootstrap) instead
 
     @classmethod
     def load(cls, path: Path) -> Sample:
@@ -97,6 +103,7 @@ class Sample:
             turn_live=d.get("turn_live"),
             processes=tuple(d.get("processes", ())),
             summary_language=d.get("summary_language"),
+            bootstrap=d.get("bootstrap", False),
             capture=d["capture"],
             expected=d["expected"],
         )
@@ -114,7 +121,8 @@ def load_corpus(only: str | None = None) -> list[Sample]:
 
 
 def run_classifier(sample: Sample, llm_fn) -> dict:
-    """Run ONE sample through the production classify() path. `llm_fn(system, text)`
+    """Run ONE sample through the production classify() path (a bootstrap sample:
+    bootstrap(), the session-summary read). `llm_fn(system, text)`
     is the model call (the harness injects a real-Vertex one; tests can inject a stub).
     A synthetic Pane carries the sample's foreground process so the `[tmux: …]` prefix
     and tool-anchoring behave exactly as in production; `processes` stands in for the /proc
@@ -135,6 +143,11 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
          patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
+        if sample.bootstrap:  # a malformed reply is a failed sample, not a crashed run
+            with contextlib.suppress(TypeError):
+                return classify_mod.bootstrap(pane, sample.capture, llm_fn, sample.repository,
+                                              sample.known_repositories) or {}
+            return {}
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
@@ -399,6 +412,21 @@ _JUDGE_SYSTEM = (
     '{"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
 
+# A bootstrap sample grades only its summary, alone: folded into the headline question
+# above, a lenient headline grader passed summaries that opened on the user's mood.
+_SUMMARY_JUDGE_SYSTEM = (
+    "You are a strict grader of a session summary: a handoff note about a terminal "
+    "coding session. You are given the SCREEN, the EXPECTED summary (blessed by a "
+    "human) and the CANDIDATE summary. PASS only if the candidate tells the same story "
+    "of the work as the expected one (the problem, what was found, what was done or is "
+    "under way; wording may differ) AND describes the work and the system, not the "
+    "user. FAIL if it is missing, if it says anything about the user's mood, feelings, "
+    "frustration or tone in any words (e.g. 'the user was frustrated', 'the user was "
+    "experiencing'), or if it quotes the user or narrates their complaint; stating the "
+    "behavior the session confirmed, in neutral terms, is the story and passes. "
+    'Reply with compact JSON only: {"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
+)
+
 # Inserted into the headline question for a sample that sets summary_language. Wording
 # of the same situation still passes; a different language does not.
 _JUDGE_LANGUAGE = "and in the same language as the expected headline"
@@ -439,9 +467,9 @@ def _non_latin_scripts(text: object) -> frozenset[str]:
     return frozenset(name for name, pattern in _SCRIPT_PATTERNS if pattern.search(text))
 
 
-def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
-    """True when a summary-language headline shares no non-Latin writing system with the
-    expected one (Japanese may drop Han, and a kept filename may add another).
+def _language_rejected(sample: Sample, candidate: dict, field: str = "headline") -> bool:
+    """True when a summary-language headline (or `field`) shares no non-Latin writing
+    system with the expected one (Japanese may drop Han, a kept filename may add another).
 
     The judge call still happens, and its prompt names the language, but a PASS on
     meaning must not carry an English headline past a Chinese (or other non-Latin)
@@ -449,14 +477,31 @@ def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
     """
     if not sample.summary_language:
         return False
-    want = _non_latin_scripts(sample.expected.get("headline"))
-    return bool(want) and not _non_latin_scripts(candidate.get("headline")) & want
+    want = _non_latin_scripts(sample.expected.get(field))
+    return bool(want) and not _non_latin_scripts(candidate.get(field)) & want
 
 
 def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
     """Second opinion on the prose. Returns (passed, reason). `llm_fn(system, text)`
     returns the judge's parsed JSON dict; a malformed/None reply is treated as a FAIL
     (visible, not silently swallowed) with the reason noting it."""
+    if sample.bootstrap:
+        system = _SUMMARY_JUDGE_SYSTEM + (
+            " It must also be in the same language as the expected summary."
+            if sample.summary_language else "")
+        def grade(summary: object) -> object:
+            return llm_fn(system, json.dumps({
+                "screen": sample.capture, "expected_summary": sample.expected["summary"],
+                "candidate_summary": summary}, ensure_ascii=False))
+        reply = grade(candidate.get("summary"))
+        if _language_rejected(sample, candidate, "summary"):
+            return False, "summary is not in the same language as the expected summary"
+        # Calibration: a known-bad summary the sample names must fail, or the judge is lenient.
+        bad = sample.expected.get("judge_rejects")
+        if bad and (check := (grade(bad) or {}).get("verdict")) != "FAIL":
+            return False, ("judge passed the sample's judge_rejects summary: it is too lenient"
+                           if check == "PASS" else "judge gave no verdict on judge_rejects")
+        return _verdict(reply)
     fields = {
         "screen": sample.capture,
         "expected_headline": sample.expected.get("headline"),
@@ -471,8 +516,12 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
     reply = llm_fn(_judge_system(sample), payload)
     # After the judge, so its prompt is the one a live run sends, and a meaning-only
     # PASS still cannot accept another writing system.
-    if _headline_language_rejected(sample, candidate):
+    if _language_rejected(sample, candidate):
         return False, "headline is not in the same language as the expected headline"
+    return _verdict(reply)
+
+
+def _verdict(reply: object) -> tuple[bool, str]:
     if not isinstance(reply, dict) or reply.get("verdict") not in ("PASS", "FAIL"):
         return False, f"judge returned no verdict: {str(reply)[:80]}"
     return reply["verdict"] == "PASS", str(reply.get("reason", ""))[:120]
@@ -497,13 +546,17 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     (only if it's worth the judge call — always, so the judge signal is present even
     when structured already failed) run the free-text judge. Pass = both."""
     candidate = run_classifier(sample, classify_llm)
-    struct_ok, diffs = score_structured(candidate, sample.expected)
-    # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command the
-    # question approves.
-    held, q = (sample.expected.get("question") or {}).get("rows_hold"), candidate.get("question")
-    rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
-    if held and held not in rows:
-        struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
+    if sample.bootstrap:  # a summary sample has no badges: only whether a summary came back
+        struct_ok, diffs = bool(candidate), [] if candidate else ["summary: none came back"]
+    else:
+        struct_ok, diffs = score_structured(candidate, sample.expected)
+        # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command
+        # the question approves.
+        q = candidate.get("question")
+        held = (sample.expected.get("question") or {}).get("rows_hold")
+        rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
+        if held and held not in rows:
+            struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(
         name=sample.name,

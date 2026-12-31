@@ -9,7 +9,7 @@ gives a pass/fail signal for a **prompt edit** or a **model swap**.
 python -m research.eval                                   # whole corpus, production prompt + model
 python -m research.eval --sample 03_overfire_are_you_good # one sample
 python -m research.eval --model gemini-3.5-flash-lite     # A/B a different model
-python -m research.eval --prompt path/to/candidate.txt    # A/B a candidate prompt edit
+python -m research.eval --prompt path/to/candidate.txt    # A/B a parser prompt edit
 python -m research.eval --jobs 4                          # fewer at once (default 12), if Vertex rate-limits; leave macOS at its default of 1
 ```
 
@@ -42,7 +42,8 @@ standing pass/fail harness they were each reaching toward.
 
 Each sample goes through `openbus.classify.classify(pane, text, llm_fn)` — the exact
 function the daemon calls — with `llm_fn` hitting the real Vertex model under
-`openbus/parser_prompt.txt` (temperature 0, JSON mime, same as `openbus.llm.classify_text`).
+`openbus/parser_prompt.txt` (a `"bootstrap": true` sample: `classify.bootstrap` under
+`openbus/bootstrap_prompt.txt`, below) (temperature 0, JSON mime, same as `openbus.llm.classify_text`).
 That matters: `classify()` applies the `waiting_on` / `activity` overrides
 (question/rewind → `waiting`/`user`; drop stray `waiting_on` off non-waiting panes) that
 actually drive the phone UI. We score the **post-override** output — what the UI sees —
@@ -139,6 +140,17 @@ lenient on wording, strict on "is this about a materially different thing / misl
 When the sample sets `summary_language`, the headline must also be in the same language
 as the expected one: the same situation in another language fails, and a different
 writing system is rejected even if the judge would pass it on meaning.
+
+A sample with `"bootstrap": true` runs the session-summary read (`classify.bootstrap`,
+`openbus/bootstrap_prompt.txt`) instead of the parser. The judge then grades only its
+`summary`, in a call of its own: the same story of the work as the expected one, failing
+on any mention of the user's mood or tone or a quote of what they said. An expected
+`judge_rejects` summary (the expected one with the user's mood put in front) must also fail,
+so a judge gone lenient fails the sample instead of passing it. `--prompt` swaps only
+the parser prompt, so a full run leaves these samples out and naming one with `--sample`
+is refused; run the baseline as `--prompt openbus/parser_prompt.txt` so both sides grade
+the same samples. To A/B the summary prompt, run the eval in a second worktree of the
+same revision (same harness and samples) that differs only in `bootstrap_prompt.txt`.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge
@@ -273,6 +285,9 @@ actually hit:
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
+| `437_bootstrap_summary_not_mood` | synthetic: a session summary whose user mostly swears at a CLI's approval prompts → the summary tells the three settings fixed, not the user's mood |
+| `438_bootstrap_codex_summary_not_mood` | synthetic: the same in Codex, about a notifier's popups → the three places it was configured, not the user's mood |
+| `439_bootstrap_summary_no_problem` | synthetic: a routine feature request with nothing broken → the summary tells the work and invents no problem |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
@@ -307,8 +322,9 @@ corpus dir, and `tests/test_public_data.py` rejects the usual tells.
 ## Running it
 
 The production parser composes `openbus/parser_prompt.txt` with the Codex, Claude,
-Gemini, and omp fragments beside it. Eval uses that same loader. For `--prompt` A/B runs,
-provide the composed text, not a template containing fragment placeholders.
+Gemini, and omp fragments beside it. Eval uses that same loader: a `--prompt` file's
+fragment placeholders resolve against the files beside it, so
+`--prompt openbus/parser_prompt.txt` is the production baseline.
 LLM captures label `[visible screen]` after history; synthetic samples should place
 that boundary explicitly when testing scrollback behavior. The capture layer splits
 physical tmux ranges before joining wrapped rows, not by counting joined text lines.

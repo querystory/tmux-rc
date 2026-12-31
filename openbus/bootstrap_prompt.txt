@@ -17,11 +17,13 @@ Return ONLY compact JSON. Include a field only if the scrollback supports it:
 {
   "name": <2-5 word name for what this session is about NOW, not its first topic —
            like a good tmux window name. Omit if no clear subject.>,
-  "summary": <2-3 sentences: the story so far and where things stand right now.
-              Substance over meta — name the branches, PRs, files, commands, errors
-              that matter; say what finished, what is in flight, what is blocked or
-              waiting on the user. Write it as a handoff note to someone picking up
-              this terminal cold.>,
+  "summary": <2-3 sentences about the work: the problem (or, with nothing broken,
+              the task), what was found, what was done, and where things stand now. Substance over meta — name the
+              branches, PRs, files, commands, errors that matter; say what finished,
+              what is in flight, what is blocked or waiting on the user. Its subject
+              is the work, never the user: open with the problem as a fact about the
+              system ("the deploy kept failing because the staging key had expired").
+              Write it as a handoff note to someone picking up this terminal cold.>,
   "working_prs": [{"repo": "owner/name", "number": <positive int>}],
   "events": [
     {"text": <one milestone, oldest first — a real outcome ('Merged PR #24 after 7
