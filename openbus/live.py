@@ -177,6 +177,15 @@ class _Meter:
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
+        # Sends refused until the user's yes (_awaiting), by (_what, pane) (_other_pane), until
+        # delivered -> (the request refused in, heard_count then, the refusal).
+        self.held: dict = {}
+        self.retried: dict = {}  # (request, pane) -> the texts refused there (_pending)
+        # What _other_pane refused, as (request, pane) and (request, action), ended by a yes (_over)
+        self.refused: set = set()
+        self.spent: set = set()  # (request, action) refused, then sent by another request
+        self.closed: dict[str, int] = {}  # pane -> the last request (nth) that sent a held send
+        self.order: dict = {}  # request -> its place among them (nth)
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
@@ -192,6 +201,11 @@ class _Meter:
         if self.answered:
             self.request, self.answered = self.request + 1, False
         return self.request
+
+    def nth(self, request) -> int:
+        """A request's place, by its handoff or else its first call: GPT-Live's ids
+        (delegations) carry no order."""
+        return self.order.setdefault(request, len(self.order))
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -616,6 +630,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     serves, when the provider knows it better than the latest transcript does."""
     started, rec = time.monotonic(), {}
     request = meter.asking() if request is None else request
+    meter.nth(request)
     # Pin an omitted image_number to the latest image NOW: the user approves the thumbnail
     # on the card, and a turn pasted while it waits must not change which image is sent.
     call = fc
@@ -629,8 +644,11 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _other_pane(meter, request, call) or await _honest(meter, call)):
+        if known and (gated := _other_pane(meter, request, call)):
+            meter.refused |= {(request, _pane_arg(call)), (request, _action(call))}
+        if known and (refused := gated or await _honest(meter, call)):
             result = refused
+            _pending(meter, request, call, refused=True)
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
                        if meter.text and fc.name in _CONSENT else (True, None))
@@ -638,6 +656,14 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
             if result["status"] == "sent":
                 meter.reached.setdefault(request, rec["pane_id"])
+                action = _action(call)
+                # A confirmed key spends its yes too, even one that waited behind a text.
+                if meter.held.pop(action, None) or (
+                        fc.name == "press_key" and _arg(call, "confirmed") is True):
+                    meter.spent |= {r for r in meter.refused if r[1] == action and r[0] != request}
+                    meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
+                        meter.nth(request), meter.closed.get(rec["pane_id"], -1))
+                _pending(meter, request, call)
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
     finally:
@@ -686,15 +712,123 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     """Refuse a voice action on a second pane in one user request. Voice acts without a card,
     and one spoken question once fanned out to several agents, each of which then messaged
     the whole fleet; the user, not the model, says when one request should reach two windows.
-    A resume only opens a window, idle: it goes, and typing into it is what this holds."""
-    held = meter.reached.get(request)
-    if meter.text or fc.name not in _CONSENT - {"resume_session"} or held in (None, _pane_arg(fc)):
+    A resume only opens a window, idle: it goes, and typing into it is what this holds.
+    A refused text stays held from that pane by its words, not its request: the user's next
+    words ("why?") start a new request, and the same text once went out with them. Keys
+    there wait with it, and with a text refused in their own request whatever the reason:
+    an Enter could submit whatever is at the prompt."""
+    if meter.text or fc.name not in _CONSENT - {"resume_session"}:
         return None
-    return {"status": "rejected", "reason": (
+    if _over(meter, request, fc):
+        return _OVER
+    if fc.name == "press_key" and meter.retried.get((request, _pane_arg(fc))):
+        return _KEY_HELD  # whatever confirmed it, until those texts go (_pending)
+    held = meter.reached.get(request)
+    if held in (None, _pane_arg(fc)):
+        if fc.name == "press_key" and (own := _awaiting(  # this key refused here before
+                meter, request, _key_hold(fc), fc)):
+            return own
+        holds = [_said(fc)] if fc.name != "press_key" else [
+            k for k in meter.held if k[1] == _pane_arg(fc) and isinstance(k[0], str)]
+        refused = next((r for k in holds if (r := _awaiting(meter, request, k, fc))), None)
+        # A key is held for the text, not for that text's own reason.
+        key = fc.name == "press_key" and refused not in (None, _NOT_HEARD)
+        return _KEY_WAITS if key else refused
+    refusal = {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request; if they asked for this send, end "
-        "your reply with one yes-or-no question naming what it would send where, and send it "
-        "on their yes")}
+        "your reply with one yes-or-no question naming what it would send where, and once they "
+        "say yes, send it again with confirmed true")}
+    if key := _action(fc):
+        # Held until delivered, from where first refused: a queued repeat outdates no yes.
+        meter.held.setdefault(key, (request, meter.heard_count, refusal))
+    return refusal
+
+
+def _over(meter: _Meter, request, fc) -> bool:
+    """Whether a request refused at a pane is done there: a later one sent what was held, on
+    the user's yes, so its own queued copy or key would act again, or submit a draft. A
+    confirmed send still held is not: another send going leaves it its own. A copy refused in
+    a request newer than the one that sent it is done as well: one yes sends it once."""
+    pane = _pane_arg(fc)
+    return (request, _action(fc)) in meter.spent or (
+            (request, pane) in meter.refused
+            and meter.nth(request) < meter.closed.get(pane, -1)
+            and not (_arg(fc, "confirmed") is True
+                     and _action(fc) in meter.held))
+
+
+def _said(fc) -> tuple | None:
+    """What a refusal holds a send by: what it sends (_what) and its pane. A key has none: it
+    acts on whatever is at the prompt, so it waits behind every text held there."""
+    what = _what(fc)
+    return (what, _pane_arg(fc)) if what is not None else None
+
+
+def _key_hold(fc) -> tuple | None:
+    """What a key refused at a second window is held by, apart from any text: the key and its
+    pane, so its retry needs the user's yes too, without holding that pane's other keys."""
+    return (("key", repr(_arg(fc, "key"))), _pane_arg(fc)) if fc.name == "press_key" else None
+
+
+def _action(fc) -> tuple | None:
+    """The one action a yes is to: a text, an image or a key, at its pane."""
+    return _said(fc) or _key_hold(fc)
+
+
+def _what(fc) -> str | tuple | None:
+    """A send's content, exactly: a text's words, or an image's (pinned) number and caption
+    as delivered. A blank text has none: it can never be delivered (_typed), so a hold on it
+    would keep that pane's keys waiting for good."""
+    if fc.name == "send_image_to_pane":
+        return "image", repr(_arg(fc, "image_number")), repr(_arg(fc, "caption") or "")
+    text = _arg(fc, "text")
+    return text if isinstance(text, str) and text.strip() else None
+
+
+def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
+    """The sends a request had refused at a pane, which its separate keys wait behind
+    (_other_pane): a refusal adds one, its delivery in that request takes it away. Delivered
+    by a later request it frees no key of this one: the user's yes was to that send, perhaps
+    as a draft, and a stale Enter would submit it. A relay refused for its
+    wording (_honest) stays: its correction types and submits in one call, and no delivery
+    could be told apart as that correction rather than another draft. One the window turns
+    away (a picker up) is no refusal: the keys that answer the picker must still go."""
+    what = _what(call)
+    if isinstance(what, str):  # an image never holds keys: it may never be sendable
+        key = request, _pane_arg(call)
+        if refused:  # never aged out: a queued Enter could then submit another draft
+            meter.retried.setdefault(key, set()).add(what)
+        elif key in meter.retried:
+            meter.retried[key].discard(what)
+            if not meter.retried[key]:
+                del meter.retried[key]
+
+
+def _awaiting(meter: _Meter, request, key, fc) -> dict | None:
+    """The refusal a held send still gets: until a call of a later request that the model marks
+    confirmed, once the user has spoken since (any fragment: GPT-Live marks no utterance's
+    end, and a late caption is no answer for the refused request's own calls). Whether their
+    words were a yes is the model's judgement; counting any word as one once let a protest,
+    or a cleared throat, through. A confirmed call ahead of the user's words (a caption can
+    land after it) is told to come again."""
+    hold = meter.held.get(key)
+    if (hold is None or _arg(fc, "confirmed") is not True
+            or meter.nth(request) <= meter.nth(hold[0])):
+        return hold and hold[2]
+    return None if hold[1] < meter.heard_count else _NOT_HEARD
+
+
+_KEY_HELD = {"status": "rejected", "reason": (
+    "a text this request sent here was refused, so its keys wait: send the text the user "
+    "wants there with its Enter in one call, as that refusal said")}
+_KEY_WAITS = {"status": "rejected", "reason": (
+    "a text refused at this window still waits on the user's yes, so its keys wait with it: "
+    "ask the user, and once they say yes, send the key again with confirmed true")}
+_OVER = {"status": "rejected", "reason": (
+    "a later request already sent what the user confirmed here; send nothing more for this one")}
+_NOT_HEARD = {"status": "rejected", "reason": (
+    "their yes is not heard yet: send it again with confirmed true once they have said it")}
 
 
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
@@ -1019,7 +1153,7 @@ def _keystrokes(fc, pane_id: str) -> tuple[tuple | None, str | None, bool]:
         fc.name == "press_key"
         and isinstance(args.get("pane_id"), str)
         and isinstance(args.get("key"), str)
-        and not (set(args) - {"pane_id", "key"})
+        and not (set(args) - {"pane_id", "key", "confirmed"})
     ):
         key = KEYS.get(args["key"])
         if key:  # named key, not literal, no auto-Enter
@@ -1248,13 +1382,19 @@ def _typed(args: dict) -> tuple[str, bool] | None:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
     text, enter = args.get("text"), args.get("press_enter", True)
     ok = (isinstance(args.get("pane_id"), str) and isinstance(text, str) and text.strip()
-          and isinstance(enter, bool) and not set(args) - {"pane_id", "text", "press_enter"})
+          and isinstance(enter, bool)
+          and not set(args) - {"pane_id", "text", "press_enter", "confirmed"})
     return (text, enter) if ok else None
 
 
 def _pane_arg(fc) -> str:
     """The pane a call names, as _dispatch and every gate before it read it."""
-    return str((fc.args if isinstance(fc.args, dict) else {}).get("pane_id") or "").strip()
+    return str(_arg(fc, "pane_id") or "").strip()
+
+
+def _arg(fc, name: str):
+    """One argument a call gives, None for any its provider data lacks."""
+    return (fc.args if isinstance(fc.args, dict) else {}).get(name)
 
 
 def _sent(label: str, *, submitted: bool = False) -> dict:
@@ -1286,7 +1426,8 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
 
     pane_id, caption = args.get("pane_id"), args.get("caption", "")
     labels = _labels(watcher)
-    if (set(args) - {"pane_id", "image_number", "caption"} or not isinstance(caption, str)
+    if (set(args) - {"pane_id", "image_number", "caption", "confirmed"}
+            or not isinstance(caption, str)
             or not isinstance(pane_id, str) or pane_id not in labels):
         return {"status": "rejected", "reason": "malformed call or unknown pane"}
     rec["pane_id"] = pane_id

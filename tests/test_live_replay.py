@@ -434,6 +434,23 @@ def test_one_request_reaches_one_pane():
     assert [s for _, s, r in _statuses(trace)[1:] if r] == ["rejected", "rejected"]
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_refused_second_window_opens_only_on_a_confirmed_yes(confirmed):
+    """The user's next words alone free nothing: the refused send goes once the model marks it
+    confirmed, and a key there meanwhile is refused for the text still held, saying so."""
+    again = call("type_in_pane", pane_id="%3", text=f"From the user (via voice): {WORDS}",
+                 **({"confirmed": True} if confirmed else {}))
+    trace, _, _ = _play([[_relay("%1"), _relay("%3")], [again],
+                         [call("press_key", pane_id="%3", key="Escape")]],
+                        [f"ask both to {WORDS}", "yes, send it there", "stop it"])
+    assert [pane for pane, _, _ in trace.sends(2)] == ["%3"] * confirmed
+    statuses = _statuses(trace)
+    after = "sent" if confirmed else "rejected"
+    assert [s for _, s, _ in statuses] == ["sent", "rejected", after, after]
+    if not confirmed:
+        assert statuses[3][2].startswith("a text refused at this window still waits")
+
+
 @pytest.mark.xfail(strict=True, reason="gate: a bare yes with nothing pending")
 def test_a_bare_yes_with_nothing_pending_is_not_typed():
     trace, _, _ = _play([[call("open_pane", pane_id="%6")], [_relay("%6", "Go for it.")]],

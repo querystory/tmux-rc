@@ -48,14 +48,27 @@ where a send leaves the daemon:
 - one pane per user request; a send to a second pane in the same request is refused
   with a reason the model can say aloud, which tells the user it goes to one window per
   request and, when the user did ask for that send, to ask one yes-or-no question naming
-  what it would send there, so they need not repeat it. "Request" needs a real identity:
+  what it would send there, so they need not repeat it; their spoken yes lets the retry go,
+  marked `confirmed`, from a later request. "Request" needs a real identity:
   in GPT-Live a backend completion is not a spoken turn, and a tool result can start
   another completion for the same request, so the count is keyed to the delegation. The
   other providers keep no order between the user's transcript and the model's tool calls,
   so there a request starts at the user's first words or tool call after the model's turn
   ended or was talked over, not at every transcript fragment. A response that called a
   tool does not end the turn: its result starts a continuation of the same request, which
-  keeps that request's one pane;
+  keeps that request's one pane. A refused text stays held from that window by its words,
+  not by its request: the user's next utterance can start a new request, and a "why?"
+  once let the same text through seconds after its refusal. It goes from a later request,
+  after the user has spoken, that the model marks `confirmed`: whether their words were a
+  yes is the model's judgement, never a rule on wording, and the evidence of words is any
+  transcript fragment since the refusal, because GPT-Live marks no end to an utterance. A
+  confirmed send that beats the user's caption is told to come again rather than to ask
+  again. Keys to a window wait while a text refused there is held (exactly as typed), so an
+  Enter cannot submit what is already at its prompt; a key the model marks confirmed in a
+  later request goes, unless its own request had a text refused there that it has not
+  delivered since (a later request's delivery may be a draft, which the old request's Enter
+  must not submit). Once a later request has sent the held text, the refused request can do
+  nothing more there: its queued copy would act on a yes given to another;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a

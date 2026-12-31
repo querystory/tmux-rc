@@ -451,6 +451,7 @@ class Session:
         # calls a tool is followed by one continuation, so a turn is over at the first of its
         # responses to end with no call; which turn a response belongs to never matters.
         self.composing = 0
+        self.composer = None  # the request those turns are, set as they are typed (send_text)
         self.caption_end = {}
         self.replies = {}  # delegation id -> the backend's text so far, for the recording
         self.ended = set()  # response ids already completed: a repeat ends nothing again
@@ -521,6 +522,8 @@ class Session:
             self.orders[None] = self.dive.said_at
         if not self.composing:
             self.meter.answered = True
+            self.composer = self.meter.asking()
+            self.meter.nth(self.composer)  # its place too, before a newer handoff's
         self.composing += 1
         await self.send({"type": "response.item.create",
                          "item": live_providers.openai_message("user", text, images)})
@@ -715,7 +718,10 @@ class Session:
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
-                self.orders[event.get("delegation", {}).get("id")] = event.get("offset_ms", 0)
+                delegation = event.get("delegation", {}).get("id")
+                self.orders[delegation] = event.get("offset_ms", 0)
+                # Its place among requests, before its calls: a slow one's may come last.
+                self.meter.nth(delegation)
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
@@ -790,7 +796,8 @@ class Session:
                 self.meter.note("[ui]" if self.dive else f"[typed] {fc.args}")
                 # One delegation is one user request, whatever the transcript does meanwhile.
                 await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
-                    self.browser, self, fc, self.watcher, self.meter, delegation
+                    self.browser, self, fc, self.watcher, self.meter,
+                    self.composer if delegation is None else delegation
                 )
             if self.dive:
                 self.orders[delegation] = max(self.orders.get(delegation, 0), self.dive.more)
