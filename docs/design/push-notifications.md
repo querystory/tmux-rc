@@ -113,8 +113,9 @@ tmux recycles `%N` ids) plus a hash of `question.prompt`, `options`, and
 `answer_style` (or the headline, for questionless waits like rewind). The full
 contract matters for the reply path below: options can reorder or the style can flip
 while the prompt text stays identical, and an action minted against the old contract
-must not validate against the new one. The fingerprint is what must hold still for
-the settle delay and what a reply is checked against; whether a push goes out is
+must not validate against the new one. The fingerprint is what a reply is checked
+against; it, the turn and the ask a push would carry (below) are what must hold still
+for the settle delay; whether a push goes out is
 decided by the turn and the cooldown below, so the notifier buzzes **at most once per
 turn** (the quiet button updates below aside). This is deliberately
 *level-triggered with a notified-set*, not edge-triggered: a question that appears
@@ -128,13 +129,28 @@ What counts as a new occurrence is the pane's *turn* (the last transcript entry,
 the screen for a pane with no transcript), so the same ask in a later conversation
 still buzzes. But a turn also moves while the card holds still: an agent writing to
 its log under an open question, or the user's own answer redrawing a shell. So the
-same ask on the same pane stays quiet for ten minutes whatever the turn, and
-a pane the app sent input to in the last thirty seconds stays quiet entirely: the
-user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
-buzzes only once its cooldown ends, if it is still waiting then. "The same ask" is the
-same fingerprint for a push with buttons, since an answer is minted against exactly
-that ask; a push without buttons is the text the phone shows, the rows on offer and the
-command they decide, so a
+same ask on the same pane stays quiet while it stays up and for ten minutes after,
+whatever the turn (a fixed ten minutes from the push re-buzzed an agent with no
+transcript every ten minutes, its ticking screen a new turn each time), and a pane the
+app sent input to in the last thirty seconds stays quiet entirely: the user is on it.
+"Up" means read for a settle (five seconds), so a flash renews nothing and a parser
+outage counts as time away; it trusts the published card, which the watcher holds for
+the user too while a capture is slow. The costs: an identical ask repeated within ten minutes of
+leaving does not buzz; a push every relay refused still counts as sent; and nothing is
+re-sent to renew buttons that expire on a long-held ask, or to replace another ask's
+notification when the pane goes back to a told one, since either would bring back what
+the user dismissed (the notification still opens the pane, which shows its ask).
+
+"The same ask" is the same fingerprint for a push with buttons, since an answer is
+minted against exactly that ask. A push without buttons is the restatement the phone
+gets, or with none the whole prompt (two may differ only past the cut), any heading, the
+rows on offer, the command they decide, the link it asks to open (a new sign-in URL is
+a new ask) and the named rows in full, plus a rewind picker's entries for a wait with no
+question, each but the command and link with whitespace runs read as one space, since a re-read may wrap or pad it (the command is compared
+exactly, as its spaces can matter). Left out are what the model reads only now
+and then: a heading that would not fit the body even so spaced, and replies a wait
+offers. Terminal wraps cannot be told from meaningful spaces without the screen, so two
+rows differing only in a run of spaces read as one ask. So a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
 away) under the same restatement stays quiet. The model rewords a held question's
 restatement and button labels on almost every read while its prompt holds still, so
@@ -143,9 +159,9 @@ buttons went out on, unanswered,
 each change to them is sent again silently under the same tag: the phone's buttons
 answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap. A
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
-without buttons ends that hold, so the same prompt asked later buzzes. So does a new
-screen whose list heading differs from the held one: the model reads a heading only now
-and then, so on one screen it decides nothing.
+without buttons ends that hold, as does a new screen whose list heading differs from the
+held one (the model reads a heading only now and then, so on one screen it decides
+nothing).
 Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
@@ -160,9 +176,9 @@ path remains planned and is not part of the blocking-push implementation.
 
 **4. Settle before pushing.** Agent screens flap — a menu flashes, redraws, and the
 next parse sees it differently (#64 lists the same traps for Live Mode's completion
-detection). A blocking push waits ~5s of the fingerprint holding stable before
-sending. This also absorbs the answered-instantly case: user was at the terminal,
-answered within seconds, no push.
+detection). A blocking push waits ~5s of the fingerprint, turn and ask holding
+stable before sending. This also absorbs the answered-instantly case: user was at the
+terminal, answered within seconds, no push.
 
 **5. Rate cap as runaway insurance.** At most one milestone push per pane per
 5 minutes — and blocking gets its own emergency ceiling (first push immediate,

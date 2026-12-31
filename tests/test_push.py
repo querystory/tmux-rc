@@ -473,6 +473,16 @@ def test_failed_pane_parse_suppresses_retained_question(rig):
     rig.watcher.parse_valid = True
     rig.settle()
     assert len(rig.payloads) == 1
+    for minute in range(13):  # up past the cooldown, one read failing on the way
+        rig.watcher.parse_valid = minute != 11
+        rig.settle(waiting(), turn=f"t{minute}")
+        rig.clock[0] += 60
+    assert len(rig.payloads) == 1
+    rig.watcher.parse_valid = False  # unread longer than the cooldown: time away
+    rig.settle(scans=int(push.ASK_COOLDOWN_SECONDS / push.SETTLE_SECONDS))
+    rig.watcher.parse_valid = True
+    rig.settle(waiting(), turn="after")
+    assert len(rig.payloads) == 2
 
 
 def test_missing_waiting_on_defaults_to_an_actionable_user_wait(rig):
@@ -1210,8 +1220,9 @@ def test_a_turn_already_told_about_never_buzzes_again(rig):
     rig.watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
     rig.service.evaluate()  # it settles afresh
     assert len(rig.payloads) == 1
-    settle(held(), "t1")  # the same ask under a new turn: news only after the cooldown
+    settle(held(), "t1")  # the same ask under a new turn: news only once away the cooldown
     assert len(rig.payloads) == 1
+    settle(held(), "gone", activity="working")
     rig.clock[0] += push.ASK_COOLDOWN_SECONDS
     settle(held(), "t1")
     settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: its buttons anew
@@ -1247,9 +1258,11 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     def text(prompt, ask="Which shelf gets the new atlas?"):
         return {"prompt": prompt, "answer_style": "text", "ask": ask}
 
-    settle(text("I sorted the maps. Which shelf gets the new atlas?"), "t0")
-    settle(text("I sorted the [maps](https://example.org/maps). Which shelf?"), "t1")
-    settle(text("Which shelf gets the new atlas?"), "t2")
+    for minute in range(12):  # re-read every minute, for longer than the cooldown
+        settle(text(("I sorted the maps. Which shelf gets the new atlas?",
+                     "I sorted the [maps](https://example.org/maps). Which shelf?",
+                     "Which shelf gets the new atlas?")[minute % 3]), f"t{minute}")
+        rig.clock[0] += 60
     assert [p["body"] for p in rig.payloads] == ["Which shelf gets the new atlas?"]
     settle(text("Which shelf?", ask="Which shelf gets the old globe?"), "t3")
     assert len(rig.payloads) == 2
@@ -1272,6 +1285,67 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
         settle(held(command, ask=None), command)
     assert [p["actions"] for p in rig.payloads[8:]] == [[], []]
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # replies a wait offers, read now and then,
+    for scan, offers in enumerate((["! make tea"], [], ["! wash up", "yes"])):  # are not the ask:
+        rig.settle({**waiting(), "offers": offers}, scans=1, turn="o")  # it settles on time
+        assert len(rig.payloads) == 10 + (scan > 0)
+    rig.settle({**waiting(), "offers": ["! wash up"]}, turn="o2")  # and a new turn is no news
+    rig.settle(waiting({"prompt": "Approval needed", "answer_style": "text"}), turn="o3")
+    assert len(rig.payloads) == 11  # nor the same words read as a question
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # other rewind entries on one turn settle afresh
+    for entry, scans in (("Sort the maps", 1), ("Dust the globe", 1), ("Dust the globe", 2)):
+        rig.settle({**waiting(), "rewind": {"entries": [{"text": entry}]}}, scans=scans,
+                   turn="flash")
+        assert len(rig.payloads) == 11 + (scans == 2)
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a rewind picker with other entries or notes
+    for entry, pushes in (({"text": "Continue"}, 13), ({"text": "Continue", "note": " "}, 13),
+                          ({"text": "Continue", "note": "2 files"}, 14),
+                          ({"text": "Continue", "note": "2 files", "selected": True}, 14),
+                          ({"text": "Continue ", "note": " 2\n   files"}, 14),
+                          ({"text": "Rename", "note": "2 files"}, 15)):
+        rig.settle({**waiting(), "rewind": {"entries": [entry]}}, turn=str(entry))
+        assert len(rig.payloads) == pushes
+    rig.settle({**waiting(), "rewind": {"entries": 3}}, turn="bad")  # a malformed read: no crash
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # rows that differ past what the body fits
+    for tail, pushes in (("atlas", 16), ("globe", 17)):
+        settle({"prompt": "Do 1 now?", "answer_style": "text",
+                "items": ["1. " + "x" * push.PUSH_BODY_MAX + tail]}, tail + "-row")
+        assert len(rig.payloads) == pushes
+    # but a heading it cannot show, quoted on one read and not the next, or a wrap, is no news
+    settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": "Atlas shelf",
+            "items": ["1. " + "x" * push.PUSH_BODY_MAX + "globe\n "]}, "globe-heading")
+    assert len(rig.payloads) == 17
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
+    for first, pushes in (("1. Dust the shelf", 18), ("1. Dust the shelf ", 18),
+                          ("1. Dust the\n   shelf", 18), ("1. Dust theshelf", 19)):
+        settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
+               first + "-short")
+        assert len(rig.payloads) == pushes
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a picker's labels rewrapped: no news
+    for turn, rows in enumerate((["north wing", "south"], ["north\n   wing", "south "])):
+        settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, f"w{turn}")
+    assert len(rig.payloads) == pushes + 1
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # but a command's inner spaces count
+    for command in ("printf 'a b'", "printf 'a  b'"):
+        settle(held(command, ask=None), command)
+    assert len(rig.payloads) == pushes + 3
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # two unrestated prompts cut off alike: two asks
+    long = "Which shelf? " + "x " * push.PUSH_BODY_MAX
+    for turn, (tail, more) in enumerate((("atlas", 4), ("globe", 5), (" globe", 5))):
+        settle(text(long + tail, ask=None), f"long{turn}")
+        assert len(rig.payloads) == pushes + more
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # padding that pushes the heading out: no news
+    for pad in (" ", " " * push.PUSH_BODY_MAX):
+        settle({"prompt": f"Do 1{pad}now?", "answer_style": "text", "subject": "Atlas shelf",
+                "items": ["1. Sweep"]}, f"pad{len(pad)}")
+        assert len(rig.payloads) == pushes + 6
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # the same words over a new sign-in link: news,
+    old, new = "https://example.org/device/1", "https://example.org/device/2"
+    for turn, (link, links, more) in enumerate((  # but not over a link the pane does not list
+            (old, [old], 7), (old, [new, old], 7), (None, [], 8), (new, [], 8), (new, [new], 9))):
+        rig.settle({**waiting({**text("Open the link to sign in", ask=None), "link": link}),
+                    "links": [{"href": href} for href in links]}, turn=f"link{turn}")
+        assert len(rig.payloads) == pushes + more
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
@@ -1358,14 +1432,22 @@ def test_other_rows_under_a_generic_prompt_end_the_button_hold(rig):
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     """A turn moves with every line the agent writes, and on a pane with no transcript
-    with every capture, the user's own answer included. Neither is a new ask."""
+    with every capture, the user's own answer included. Neither is a new ask, however
+    long the ask stays up."""
     clock, watcher, service = rig.clock, rig.watcher, rig.service
 
     def settle(question, turn):
         rig.settle(waiting(question), turn=turn)
 
-    for turn in ("t0", "t1", "t2"):  # the agent keeps writing under the same ask
-        settle(held(), turn)
+    for minute in range(60):  # the agent keeps writing under the same ask for an hour
+        settle(held(), f"t{minute}")
+        clock[0] += 60
+    for tick in range(150):  # then faster than it settles, for longer than the cooldown
+        rig.settle(waiting(held()), scans=1, turn=f"r{tick}")
+    # then still for longer than the cooldown, before it writes again
+    rig.settle(waiting(held()), scans=int(push.ASK_COOLDOWN_SECONDS / push.SETTLE_SECONDS) + 2,
+               turn="still")
+    settle(held(), "r")
     assert len(rig.payloads) == 1
     settle(held("rm"), "t3")  # a different ask is news at once
     assert len(rig.payloads) == 2
@@ -1394,6 +1476,45 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     clock[0] += push.ASK_COOLDOWN_SECONDS + push.READY_QUIET_SECONDS
     settle(None, "t7")
     assert len(rig.payloads) == 4
+    # Its cooldown runs from when the ask left the screen, not from its push.
+    clock[0] += push.RATE_WINDOW_SECONDS
+    for minute in range(11):  # up past ten minutes from its push
+        settle(held(), f"t8-{minute}")
+        clock[0] += 60
+    # (back first a breath before its cooldown ends, then just after)
+    for gone, pushes in ((push.ASK_COOLDOWN_SECONDS - 80, 5), (push.ASK_COOLDOWN_SECONDS, 6)):
+        rig.settle(waiting(held()), turn=f"gone{gone}", activity="working")
+        clock[0] += gone
+        for minute in range(12):  # back, and up past either deadline
+            settle(held(), f"back{gone}-{minute}")
+            clock[0] += 60
+        assert len(rig.payloads) == pushes
+    for turn, gone in (("flash", 480), ("back", 120)):  # a flash while away, read once a
+        rig.settle(waiting(held()), turn=f"gone-{turn}", activity="working")  # second for
+        clock[0] += gone  # four seconds, a breath short of the settle, renews nothing
+        watcher.states = [{**waiting(held()), "turn": turn}]
+        for _ in range(5 if turn == "flash" else 3):
+            service.evaluate()
+            clock[0] += 1 if turn == "flash" else push.SETTLE_SECONDS
+    assert len(rig.payloads) == 7
+    clock[0] += 480  # nor one after a stretch the watcher was stale
+    rig.watcher.stale = True
+    service.evaluate()
+    rig.watcher.stale = False
+    rig.settle(waiting(held()), scans=1, turn="flash-stale")
+    rig.settle(waiting(held()), turn="gone-again", activity="working")
+    clock[0] += 120
+    settle(held(), "back-stale")
+    assert len(rig.payloads) == 8
+    settle(held(), "turn-before-stale")  # and a stale stretch ending a breath before the
+    rig.watcher.stale = True  # cooldown runs out, on the turn it had, is no news
+    service.evaluate()
+    clock[0] += push.ASK_COOLDOWN_SECONDS - 6
+    rig.watcher.stale = False
+    for _ in range(8):  # scanned each second, as the daemon does
+        service.evaluate()
+        clock[0] += 1
+    assert len(rig.payloads) == 8
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):

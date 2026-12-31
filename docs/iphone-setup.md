@@ -70,15 +70,20 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
 - A valid, non-stale pane must be **waiting for the user**, not running, idle, or
   waiting on an external agent/CI. Structured questions use their prompt/options;
   questionless user-waits (such as a rewind picker) use the headline.
-- The same answer contract must remain stable for **five seconds**. The notifier
+- The same answer contract, turn and notification (for a wait with no question, its
+  rewind entries too) must remain stable for **five seconds**. The notifier
   checks roughly once per second, so this is not a five-second delivery guarantee.
 - Each contract buzzes once per turn of its pane, subject to the cooldown and cap
   below. Its identity includes the pane incarnation, wait state, question text, option list/order, and answer style.
   Changing those can create a new notification; clearing the wait allows a later
   occurrence of the same question to notify again.
-- The same question on a pane (for one without buttons: the same text, choices and command)
-  buzzes at most once per **ten minutes**, however much
-  the agent writes under it, and a pane you just answered from the app stays quiet for
+- The same question on a pane (for one not offered answer buttons, whether or not the phone
+  shows them: the same text, choices, command it
+  approves, link it asks you to open and list rows, even past what the notification shows; for a wait with no
+  question, also the same rewind entries, but not the replies or commands it suggests)
+  buzzes once while it stays up, however much the agent writes under it, and again
+  only after **ten minutes** without it (or without the pane being read, if the parser is
+  down), and a pane you just answered from the app stays quiet for
   **thirty seconds**. Snoozing the pane, or a daemon restart, ends that ten minutes
   early.
 - The cap is **three buzzing notifications per pane incarnation per rolling fifteen
