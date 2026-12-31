@@ -316,19 +316,6 @@ def _checklist_text(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-
-# A concrete CLI section cue needs a local clarification, not more rules applied
-# to every unrelated pane. The model still identifies and classifies the workers.
-_BACKGROUND_TERMINALS_HINT = """
-AGENT COUNTS: a background process is not a background coding agent. In particular,
-Codex's "Background terminals" / "exec session" rows describe shell commands it ran,
-not delegated agents. A screen containing only "exec session 1: tail -f ... (running)"
-must omit subagents (or emit []). They also do not make the HOST agent's activity
-"running": classify the host from its own current chrome and words (idle at an empty
-input, or waiting/external when it says it is waiting for real coding agents). Only
-include actual spawned-agent contexts.
-"""
-
 # The review tab of Claude Code's multi-question picker lists the answers above two
 # numbered rows, which the shared prompt reads as a list to quote (items) rather than
 # the widget's own replies: no buttons. Every shared-prompt wording tried that fixed it
@@ -346,11 +333,15 @@ answer_style alone.
 """
 
 # Codex's automatic approval review draws a timed status row that the shared prompt can
-# read as the user's question. Said in the Codex fragment, every wording flipped
-# unrelated Claude samples, so it rides only on Codex's panes.
-_CODEX_REVIEW_HINT = """
+# read as the user's question, and its background shell commands can read as workers.
+# Said in the Codex fragment or the shared prompt, every wording flipped unrelated
+# Claude samples, so these ride only on Codex's panes.
+_CODEX_HINT = """
 Codex can hand a command to its own automatic reviewer: a "Reviewing approval request (…)"
 row with a timer, over that command, is the reviewer at work, and the turn is "running".
+Shell commands Codex runs in the background (its background terminals, exec sessions or
+jobs, however the section is headed) are its own work, not subagents, and do not make the
+turn "running": read the host by its own chrome.
 """
 
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
@@ -1389,14 +1380,10 @@ def classify(  # noqa: PLR0913
     prompt = ""
     if llm_fn:
         prompt = parser_prompt() + agents.hint(process_tool, report=True)
-        if re.search(
-            r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
-        ):
-            prompt += _BACKGROUND_TERMINALS_HINT
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
         if process_tool == "codex":
-            prompt += _CODEX_REVIEW_HINT
+            prompt += _CODEX_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
