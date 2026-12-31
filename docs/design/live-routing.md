@@ -45,33 +45,25 @@ sometimes skip.
 Keep the current path (voice front end, backend model, `type_in_pane`) and add checks
 where a send leaves the daemon:
 
-- one pane per user request; a send to a second pane in the same request is refused
-  with a reason the model can say aloud, which tells the user it goes to one window per
-  request and, when the user did ask for that send, to ask one yes-or-no question naming
-  what it would send there, so they need not repeat it. "Request" needs a real identity:
-  in GPT-Live a backend completion is not a spoken turn, and a tool result can start
-  another completion for the same request, so the count is keyed to the delegation. The
-  other providers keep no order between the user's transcript and the model's tool calls,
-  so there a request starts at the user's first words or tool call after the model's turn
-  ended or was talked over, not at every transcript fragment. A response that called a
-  tool does not end the turn: its result starts a continuation of the same request, which
-  keeps that request's one pane;
+- one pane per user request was tried and removed: a send to a second pane in the same
+  request was refused, with a reason telling the model to ask the user. It patched the
+  model's judgement rather than checking a fact, it refused the second half of requests
+  the user did make for two windows, and switching it off changed no eval score; the
+  prompt's principle that an agent is written to only when the user means it carries the
+  fan-out case instead;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a voice relay carries only the user's words: it goes under "From the user", at least
+- a voice relay carries only the user's words: under any "From the ...:" label, at least
   80% of its words must appear in what they said in the same order (their longest common
-  subsequence), and nothing of the model's own rides with them, neither a note nor a
-  label of its own ("From the assistant" once carried the voice's own requests to agents).
-  Words not transcribed yet get a moment to arrive; a label or note of the model's is
-  refused at once. The refusal hands back the end of what the user said, and tells the
+  subsequence). Words not transcribed yet get a moment to arrive. The refusal hands back the end of what the user said, and tells the
   model that words meant for it are answered, not sent. The check runs before anything
   is shown or sent. The prompt asks for more than the check can see, the user's words
   whole and in order with nothing added, since a paraphrase can drop a condition the user
   stated;
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
-  one window per request"), because the voice may not say so: GPT-Live's stays quiet
+  not the user's words as transcribed"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
 
 **Why voice has no approval card.** Text mode shows every send as a card and lets the
@@ -87,8 +79,8 @@ so no slow call stalls the conversation either. Text keeps its card and its supe
 and none of these voice gates.
 
 **Fit with the rule that the model owns meaning.** This is the reason (a) is safe to ship
-first. Every check is plumbing or an evidence gate: counting targets per request,
-matching a label's words against a transcript. None judges what the user meant, and whether the user's words keep their meaning stays the model's call. The
+first. Every check is plumbing or an evidence gate: matching a label's words against a
+transcript. None judges what the user meant, and whether the user's words keep their meaning stays the model's call. The
 two that are about meaning (what a bare yes answers, when to relay a question) go in the
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
@@ -158,8 +150,8 @@ checks the controller's process is still the agent it was. A controller that is 
 ready gets no hand-off.
 
 The controller also sends to other panes, through the daemon's verbs, and those sends
-need gating too, or fan-out moves one hop down. But (a)'s one-pane limit cannot apply
-as is, since dispatching to several panes is the point: the hand-off to the controller
+need gating too, or fan-out moves one hop down. Dispatching to several panes is the
+point, so the gate is approval rather than a pane count: the hand-off to the controller
 does not count as a destination, and a plan that touches more than one pane is shown
 as one card listing its targets and what each receives, approved once; a deviation needs
 a new card. As with
