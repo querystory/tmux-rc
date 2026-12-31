@@ -11,7 +11,7 @@ on:
     paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "openbus/history.py", "openbus/scratch*", "Makefile",
       ".github/workflows/screenshots.yml", ".github/actions/apt-install/**",
       "tests/test_live_lists.mjs", "tests/test_pinned.mjs", "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs",
-      "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs", "tests/test_activity_by_pane.mjs", "tests/helpers/demo.mjs", "tests/test_send_block.mjs", "tests/test_terminal_pin.mjs", "tests/test_viewer_send.mjs"]
+      "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs", "tests/test_activity_by_pane.mjs", "tests/helpers/demo.mjs", "tests/test_send_block.mjs", "tests/test_terminal_pin.mjs", "tests/test_viewer_send.mjs", "tests/test_launch_picker.mjs"]
 
 concurrency:
   group: screenshots-${{ github.event.pull_request.number }}
@@ -125,4 +125,4 @@ jobs:
           enable-cache: auto
           python-version: "3.12"
       - run: make playwright
-      - run: node --test tests/test_live_lists.mjs tests/test_pinned.mjs
+      - run: node --test tests/test_live_lists.mjs tests/test_pinned.mjs tests/test_launch_picker.mjs

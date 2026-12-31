@@ -122,7 +122,12 @@ The mechanism is a default account per tmux session:
 `tmux set-environment -t <session> CLAUDE_CONFIG_DIR <dir>`. tmux hands it to every window
 created there afterwards, a typed `prefix c` and a resume included. It is what a user
 would do by hand, and it stays visible in tmux. New session preselects the session's
-default and always shows a "Default for this session" control. When nothing sets the
+default until the user taps an account; a tapped account then holds for the agent being
+started while the user switches between sessions on the same machine, because accounts
+belong to the machine, not the session, and losing a pick to a session change was the
+complaint. Another machine reloads the agents, and Back or a canceled Teleport drops the tap. For Claude and Codex,
+an existing session's account step offers "Use <account> for every new window in <session>"
+for later windows; New session says instead what its later windows start on. When nothing sets the
 variable (unset, or removed with `-VAR`), it says so ("no account default; new windows use
 Work, the standard dir") rather than implying a choice nobody made.
 
