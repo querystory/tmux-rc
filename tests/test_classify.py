@@ -2005,6 +2005,33 @@ def test_shell_prompt_with_output_after_it_was_answered(sample, tool, style, kep
     assert ("[Completed prompt" in seen[-1]) is not kept
 
 
+def test_a_claude_question_the_user_answered_below_is_not_asked_again():
+    old = "Should I build A? You can answer here or tap Build A or Build B on the page:"
+    screen = (f"{VISIBLE_SCREEN}\n  {old}\n\n✻ Brewed for 3m · done 9:58 AM\n\n"
+              '❯ go with A, simpler\n\n● Built the simpler A. Say "ship it" when happy.\n'
+              "\n────\n⟪/dim⟫❯ ⟪placeholder⟫restart it⟪/placeholder⟫⟪dim⟫\n────\n  ⏵⏵ auto mode on")
+    read, calls = _reads(
+        {"tool": "claude", "activity": "waiting", "question": {"prompt": old}},
+        {"tool": "claude", "activity": "idle", "headline": "Built the simpler A",
+         "offers": ["Build B", "go with A", "ship it"]})
+    result = classify(_pane("claude"), screen, read)
+    done, _, now = calls[1].partition("[Current visible work]")
+    assert "[Completed question" in done and "go with A" in done and "simpler A." in now
+    assert "question" not in result and result["offers"] == ["ship it"]  # the new turn's only
+    first = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
+                                                    "offers": ["Build B", "ship it"]}))
+    assert first["offers"] == ["ship it"]  # the old turn's reply, on a first read too
+    read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
+    assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask
+    # A draft the user is typing into the input box is no answer yet, nor is an example
+    # prompt row in Claude's own (indented) output, nor a worker's notice.
+    for below in ("", "\n  ❯ git status\n", "\n› Message from @general-purpose\n"):
+        asking = f"● Should I open the PR now?{below}\n────\n❯ yes but\n────\n  ⏵⏵ auto mode on"
+        kept = classify(_pane("claude"), f"{VISIBLE_SCREEN}\n{asking}", _llm({
+            "activity": "waiting", "question": {"prompt": "Should I open the PR now?"}}))
+        assert kept["question"]["prompt"] == "Should I open the PR now?"
+
+
 _WELCOME = ("\x1e[visible screen]\x1f\n────\n⟪/dim⟫❯\xa0⟪placeholder⟫Try 'fix'⟪/placeholder⟫"
             "⟪dim⟫\n────\n  ~/src/app | Sonnet 5.5\n  Welcome back! Recent sessions to resume:\n"
             "  live  Rename the webhook handler\n  ⏵⏵ auto mode on")

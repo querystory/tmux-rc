@@ -30,6 +30,7 @@ from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
+    answered,
     bootstrap,
     classify,
     prompt_gone,
@@ -86,7 +87,7 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 217
+CARD_VERSION = 218
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
@@ -2509,7 +2510,9 @@ class Watcher:
             # Its question too, once no words on a screen that held through every retry
             # ask it (not a frame caught mid-repaint): answered and replaced (a
             # multi-question dialog's next tab), so its buttons would answer the new ask.
-            if retired and prompt_gone(text, self._question_prompt(state) or ""):
+            # Or, on the parser's own evidence, the user's turn below it answered it.
+            if (retired and prompt_gone(text, self._question_prompt(state) or "")) or answered(
+                    state.get("question"), text, state.get("tool")):
                 state.update(question=None, activity="unknown", waiting_on=None)
                 self._state_key[pane.id] = self._pending_key(state)
                 self._state_since[pane.id] = now

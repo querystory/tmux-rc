@@ -172,6 +172,12 @@ def prompt_gone(text: str, prompt: str) -> bool:
     return bool(prompt.strip()) and not _occurrences(prompt, _visible(text))
 
 
+def answered(question, text: str, tool) -> bool:
+    """Whether the user's own turn below Claude's text `question` answered it, on the gate's
+    evidence: a card kept through a failed read drops the question too."""
+    return tool == "claude" and bool(_answered_question(question, _ask_view(text)))
+
+
 def picker_digest(text: str, prompt: str) -> str | None:
     """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
     of it: from the dialog's top edge above the prompt down (as _framed reads it), or the
@@ -567,10 +573,37 @@ def _ask_view(text: str) -> str:
     return message + visible.removeprefix("\n")
 
 
+def _answered_question(question, view: str) -> tuple[re.Match, int] | None:
+    """A Claude text question with the user's own turn (a typed ❯ row at the margin, where
+    Claude's output is indented and its notices take ›) below it, above the input box:
+    answered there: the question's match and where the latest such turn starts. With no input box a
+    dialog holds the screen, and its ❯ row is a cursor, not a turn."""
+    prompt = _question_prompt(question)
+    text = prompt and question.get("answer_style", "text") == "text"
+    found = text and _last_occurrence(prompt, view)
+    *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
+    rows = _USER_ROW_RE.finditer(view, found.end(), box.start()) if found and box else ()
+    reply = max((m.start() for m in rows if view[m.start()] == "❯"), default=None)
+    return None if reply is None else (found, reply)
+
+
+def _since_last_turn(view: str) -> str:
+    """Claude's messages since the user's latest turn (a typed ❯ row at the margin) and its
+    continuation rows, above the input box: all that can still offer a reply. With no input
+    box a dialog holds the screen, and the whole view stands."""
+    *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
+    if not box:
+        return view
+    turns = [m.start() for m in _USER_ROW_RE.finditer(view, 0, box.start())
+             if view[m.start()] == "❯"]
+    start = view.find("\n● ", turns[-1]) if turns else 0
+    return view[start:box.start()] if start >= 0 else ""
+
+
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
     visible = _ask_view(text) if tool == "claude" else _visible(text)
     prompt = _question_prompt(question)
-    if prompt is None:
+    if prompt is None or (tool == "claude" and _answered_question(question, visible)):
         return False
     if tool == "omp":
         state = (omp := _omp_title(pane)) and omp["state"]
@@ -653,11 +686,19 @@ def _ground_visible_fields(
                                if asked and _last_occurrence(asked, m[0]))]
     elif bad_question and result.get("tool") == "shell":
         receipt, kind = _answered_prompt(result["question"], visible), "prompt"
+    elif bad_question and result.get("tool") == "claude" and (
+            answered := _answered_question(result["question"], view := _ask_view(text))):
+        # Completed through the user's latest turn; current work is Claude's reply to it.
+        cut = (view.find("\n● ", answered[1]) + 1) or (view.find("\n", answered[1]) + 1) or None
+        receipt, kind = answered[0], "question"
+        done, rest = view[receipt.start():cut], view[cut:] if cut else ""
     if receipt:
+        if kind != "question":
+            done, rest = receipt[0], visible[receipt.end():]
         evidence = (
             f"[Completed {kind} — question and chosen answer explain the resumed task;\n"
             "use them for the headline's goal, NEVER as a current input request]\n"
-            f"{receipt[0]}\n[Current visible work]\n{visible[receipt.end():]}"
+            f"{done}\n[Current visible work]\n{rest}"
         )
     if bad_action and bad_session and identity_chrome:
         evidence = f"{evidence}\n\n{identity_chrome}"
@@ -1505,7 +1546,12 @@ def classify(  # noqa: PLR0913
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
-    offers = screen_offers(result.pop("offers", None), text)
+    offers = result.pop("offers", None)
+    if result.get("tool") == "claude" and isinstance(offers, list):
+        # An older turn's reply ("Build B") offers nothing now, before the cap takes a slot.
+        since = _since_last_turn(_ask_view(text))
+        offers = [o for o in offers if screen_offers([o], since)]
+    offers = screen_offers(offers, text)
     ran = _ran(offers, text) if result.get("tool") == "claude" else []
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
