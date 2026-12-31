@@ -13,7 +13,7 @@ import sys
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from openbus import server
-server.scratch._writers = lambda _todo, **_: set()  # no author search, to land mid-check
+server.scratch._writers = lambda *_, **__: set()  # no author search, to land mid-check
 server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
                                            booted=lambda: True)
 scanned = []  # never this machine's accounts, and scanned only for a pending folder's page
