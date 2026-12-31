@@ -808,18 +808,87 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     assert at_close == [True]
 
 
-def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
-    s = session(made=dive.Dive(None))
-    s.dive.shots = [b"jpeg", b"then"]
+class Backend(Wire):
+    """With the provider's room: messages stay in it, results until the reply that reads them."""
+
+    async def send(self, data):
+        await super().send(data)
+        start = max((n for n, e in enumerate(self.sent) if e["type"] == "response.create"),
+                    default=0)
+        held = [json.dumps(e["item"]) for n, e in enumerate(self.sent) if "item" in e and (
+            n >= start or e["item"]["type"] == "message")]
+        assert len(held) <= 128
+        assert sum(map(len, held)) <= 4194304
+
+
+@pytest.mark.parametrize("made", [None, dive.Dive])
+def test_a_call_goes_on_however_much_it_showed_and_was_told(monkeypatch, made):
+    monkeypatch.setattr(L, "_audit", lambda *_, **__: None)
+    s = session(made=made and made(None))
+    s.ws = Backend()
+    image = {"mime": "image/png", "data": base64.b64encode(b"x" * 1_050_000).decode()}
+    turns = [{"action": "text", "text": "read it", "images": [image]}] * 5 + [
+        {"action": "text", "text": "and"}] * 150
+    shown, ids, text = [], iter(range(999)), [""]
+
+    async def run(_):
+        s.dive.shots = shown.pop(0)
+        return {"status": "ok", "screen": text[0]}
+    if made:
+        s.dive.run = run
+    monkeypatch.setattr(L, "_read_scratch", lambda *_: {"status": "ok", "text": text[0]})
+
+    async def results(*shots):
+        """What the calls of one response give back, each having shown these."""
+        shown[:] = map(list, shots)
+        before = len(s.ws.sent)
+        s.ws.continued.clear()
+        s.work.put_nowait(("d", [{**call(f"c{next(ids)}", {"steps": [{"do": "back"}]}),
+                                  "name": "ui" if made else "read_scratch"} for _ in shots]))
+        await asyncio.wait_for(s.ws.continued.wait(), 5)
+        *items, _ = s.ws.sent[before:]
+        assert len(items) == len(shots)
+        return [e["item"]["output"] for e in items]
 
     async def go():
-        for _ in range(2):
-            await s.send_tool_result(G.live_providers.ToolCall("c1", "ui", {}), {"status": "ok"})
-    asyncio.run(go())
-    result, shot, last, again = (e["item"] for e in s.ws.sent)
-    assert result["type"] == again["type"] == "function_call_output"
-    assert shot["content"][0]["image_url"] == "data:image/jpeg;base64,anBlZw=="
-    assert len(last["content"]) == 2  # each in an event of its own, which has a limit
+        worker = asyncio.create_task(s.execute())
+        first = await results([b"page", b"last"])
+        for _ in range(150):
+            await results([b"x" * 200_000])
+        none = await results([])
+        taken = []
+        for turn in turns:
+            phone, before = _ScriptedWS([turn, {"action": "stop"}]), len(s.ws.sent)
+            await L._client_actions(phone, s, s.meter, lambda: None)
+            refused = [m["message"] for m in phone.sent if m.get("refused")]
+            assert all("not sent" in m for m in refused)
+            assert [e["type"] for e in s.ws.sent[before:]] == (
+                [] if refused else ["response.item.create", "response.create"])
+            taken.append(not refused)
+        for n in range(20):  # after what the user's own hands do, too
+            await s.send_context(f"[tmux update] after your input {n}")
+        full = await results([b"x" * 400_000] * 5 + [b"last"])
+        both = await results(*[[b"x" * 400_000] * 3] * 2)
+        # The longest text a result has: a page's, or a screen's 400 controls of 90 letters.
+        text[0] = "\U0001f680" * L.SCRATCH_TEXT_CHARS if made is None else "\u3042" * 36_000
+        await results(*[[b"x" * 400_000]] * G.RESULTS)
+        before = len(s.ws.sent)
+        s.work.put_nowait(("d", [call(f"over{n}") for n in range(G.RESULTS + 1)]))
+        with pytest.raises(G.ProviderError, match="too_many_tool_calls"):
+            await asyncio.wait_for(worker, 5)
+        assert len(s.ws.sent) == before
+        return first, none, taken, full, both
+    [first], [none], taken, [full], both = asyncio.run(go())
+    fit = 1 if made else 2  # of the turns with an image
+    assert taken == [n < fit or 5 <= n < 5 + G.MESSAGES - fit for n in range(len(turns))]
+    if made:  # each once, with its call; when they are too many, the newest
+        assert [part.get("image_url", "")[-8:] for part in first] == ["cGFnZQ==", "bGFzdA==", ""]
+        assert len(none) == 1
+        assert [part["type"] for part in full] == ["input_text", *["input_image"] * 5, "input_text"]
+        assert "No room" in full[0]["text"]
+        assert full[5]["image_url"].endswith("bGFzdA==")
+        assert [[part["type"] for part in out] for out in both] == [
+            ["input_text", "input_image", "input_image", "input_text"]] * 2
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():
