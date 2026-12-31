@@ -1198,6 +1198,16 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
     return [thumbed(i) for i in listed if _under(i, panes, owner) == pane]
 
 
+def _words(i: dict) -> str:
+    return " ".join(i.get(k) or "" for k in ("title", "description", "who", "where"))
+
+
+def searched(listed: list[dict], under: str = "") -> list[dict]:
+    """Each page as the app links it, `under` its shelf, with the words its search looks in."""
+    return [{**_link(i, i["updated"]), "href": under + i["href"], "words": _words(i)}
+            for i in listed]
+
+
 def thumbed(i: dict) -> dict:
     """A page as the app links it, with its thumbnail if one shows this page (a pending
     folder's is an earlier page's, as on its card), named by when it was shot so a new shot
@@ -1284,8 +1294,7 @@ def _card(i: dict) -> str:
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge
         f'<span class="badge {i["state"]}">{label}</span>' if i.get("updating") else "")
-    words = " ".join([i["title"], i["description"], i["who"], i["where"]]).lower()
-    return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
+    return (f'<article data-q="{escape(_words(i).lower())}" data-name="{e["name"]}"'
             f' data-pane="{e.get("listed") or ""}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'
             f'<h2><a href="{e["href"]}"'

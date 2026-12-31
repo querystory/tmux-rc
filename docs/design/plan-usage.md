@@ -182,7 +182,7 @@ also hid every other account's panes from the list, which is not what anyone pic
 chart meant. The menu lists an account once, however many quotas it has. A chart the pick
 empties (5-hour with only a weekly-only Codex picked) collapses to
 one line saying so, rather than vanishing and shifting the others, and band focus picks
-among the shown accounts only. On a phone this button sits in the view's title bar, where every
+among the shown accounts only. On a phone this button sits beside search, where every
 other card view puts the list's filter, and the list's filter is left out: two funnels, one of
 which filtered panes the screen does not show, read as a bug. The view's own pick covers what the
 list's agent filter did here, since every account belongs to one tool.

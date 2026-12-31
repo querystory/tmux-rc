@@ -302,9 +302,7 @@ export function renderHeatView(root, scope, icon, back) {
   refreshHeat();
   if (unchanged(root, [heat, settings, String(scope.tools), scope.session])) return;
   root._older?.disconnect();
-  // The head is kept across rebuilds: on a phone it is the bar, holding the filter (app.js
-  // placePill), and a control that never leaves the page never loses focus.
-  const focus = focusKey(root), head = root.querySelector(':scope > .landing-head') || pageHead('Running by hour', icon, back);
+  const focus = focusKey(root), head = pageHead('Running by hour', icon, back);
   if (!heat) return rebuild(root, [head, heatWaiting()], focus);
   const data = heatDays(scope), unit = heatUnit(), key = [settings, String(scope.tools), scope.session, heat.at];
   let view = root._view;

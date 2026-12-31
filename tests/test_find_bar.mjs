@@ -1,38 +1,10 @@
-// The one filter bar (style.css .find-bar): pinned while its list scrolls, the same pill on every
-// page, and Scratch's grid two columns on a phone. Needs the Makefile's Playwright; skipped without it.
+// The one search pill (style.css .app-header), pinned and the same on every page of a phone, and
+// Scratch's grid there, two across until pinched. Needs the Makefile's Playwright; skipped without it.
 import assert from "node:assert/strict";
 import test from "node:test";
 
 const browser = await import("../scripts/demo_browser.mjs").catch(() => null);
 const pill = (el) => { const s = getComputedStyle(el); return [s.height, s.borderRadius, s.backgroundColor].join(" "); };
-
-test("the filter bar stays pinned and looks the same on Sessions, PRs and Scratch, whose phone grid is two columns", { skip: !browser && "no Playwright", timeout: 180000 }, async () => {
-  const demo = await browser.startDemo();
-  try {
-    const sessions = await demo.open(browser.PHONE, "light");
-    const header = sessions.locator(".app-header");
-    const look = await header.evaluate(pill), before = (await header.boundingBox()).y;
-    assert.ok(await sessions.evaluate(() => (document.getElementById("sessions").scrollTop = 600, document.getElementById("sessions").scrollTop)) > 0);
-    assert.equal((await header.boundingBox()).y, before); // the list scrolls under it
-
-    const prs = await demo.open(browser.PHONE, "light", "#view=prs");
-    await prs.locator(".prs-view article").first().waitFor();
-    assert.ok(await prs.evaluate(() => (document.getElementById("landing").scrollTop = 600, document.getElementById("landing").scrollTop)) > 0);
-    assert.equal((await prs.locator(".prs-view .find-row").boundingBox()).y, 0); // pinned atop the screen, no head over it
-    assert.equal(await prs.locator(".prs-view .find-bar").evaluate(pill), look);
-
-    const app = await demo.open(browser.PHONE, "light", "#view=scratch");
-    const frame = await (await app.waitForSelector(".scratch-frame")).contentFrame();
-    await frame.click('[data-view="grid"]');
-    await frame.evaluate(() => scrollTo(0, 700));
-    assert.ok(await frame.evaluate(() => scrollY) > 0);
-    assert.equal(await frame.locator(".find-row").evaluate((el) => el.getBoundingClientRect().top), 0);
-    assert.equal(await frame.locator(".find-bar").evaluate(pill), look);
-    const [a, b] = await frame.locator("article").evaluateAll((all) => all.slice(0, 2).map((el) => el.getBoundingClientRect().toJSON()));
-    assert.equal(a.top, b.top); // side by side
-    assert.ok(a.width < 195 && b.left > a.right, `two columns at 390px: ${a.width}`);
-  } finally { await demo.close(); }
-});
 
 // A real two-finger pinch at (x, y), the fingers `from` px apart moving to `to` (Chrome's own touch input).
 // (195, 200) is on the cards at any count across: only a pinch that starts there sets it.
@@ -50,25 +22,23 @@ const scratch = async (demo) => {
   return [app, frame];
 };
 
-test("a phone's views lead with their pill, Back at its left, and nothing scrolls sideways", { skip: !browser && "no Playwright", timeout: 180000 }, async () => {
+test("a phone's views lead with the one search pill, pinned, Back at its left, and nothing scrolls sideways", { skip: !browser && "no Playwright", timeout: 180000 }, async () => {
   const demo = await browser.startDemo();
   try {
-    for (const [hash, row] of [["#view=prs", ".prs-view .find-row"], ["#view=stale", ".restore-card .find-row"]]) {
-      const page = await demo.open(browser.PHONE, "light", hash);
-      const top = await page.locator(row).boundingBox();
-      assert.ok(top.y < 20, `${hash}: the pill is the top of the view, at ${top.y}`);
-      assert.equal(await page.locator(".app-header").isVisible(), false);
-      const landing = await page.evaluate(() => [document.getElementById("landing").scrollWidth, document.getElementById("landing").clientWidth]);
-      assert.equal(landing[0], landing[1], `${hash}: the list scrolls sideways`); // #landing scrolls, inside a fixed shell
-      await page.click(`${row} .find-back`);
-      await page.waitForFunction(() => !/view=(prs|stale)/.test(location.hash));
+    const sessions = await demo.open(browser.PHONE, "light"), look = await sessions.locator(".app-header").evaluate(pill);
+    for (const view of ["prs", "stale", "scratch", "graph", "notes", "compare"]) {
+      const page = await demo.open(browser.PHONE, "light", `#view=${view}`), header = page.locator(".app-header");
+      await page.locator("#dash-page > *").first().waitFor({ state: "attached" });
+      assert.equal(await header.evaluate(pill), look, view);
+      await page.evaluate(() => { document.getElementById("landing").scrollTop = 600; });
+      assert.ok((await header.boundingBox()).y < 20, view);
+      const [wide, room] = await page.evaluate(() => [document.getElementById("landing").scrollWidth, document.getElementById("landing").clientWidth]);
+      assert.equal(wide, room, `${view} scrolls sideways`); // #landing scrolls, inside a fixed shell
+      assert.equal(await page.locator("input[type=search]:visible").count(), 1, view);
+      await page.click("#page-back");
+      await page.waitForFunction((v) => !location.hash.includes(`view=${v}`), view);
+      await page.close();
     }
-    const [app, frame] = await scratch(demo);
-    await frame.locator(".find-back").waitFor(); // shown: the app tells its frame it is on a phone
-    assert.ok((await app.locator(".scratch-frame").boundingBox()).y < 20, "no head over the gallery");
-    assert.ok((await app.locator("#dash-page .landing-head").boundingBox()).height <= 1, "its head is only for screen readers");
-    await frame.click(".find-back");
-    await app.waitForFunction(() => !location.hash.includes("view=scratch"));
   } finally { await demo.close(); }
 });
 
@@ -82,7 +52,7 @@ test("a pinch on Scratch's phone grid sets 1, 2 or 3 across, remembered, and not
       assert.equal(await across(frame), n);
       assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the app at ${n} across`);
       assert.ok(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the gallery at ${n} across`);
-      const [a, b] = await frame.locator(".find-row").evaluate((el) => [el.getBoundingClientRect().left, innerWidth - el.getBoundingClientRect().right]);
+      const [a, b] = await frame.locator("#cards").evaluate((el) => [el.getBoundingClientRect().left, innerWidth - el.getBoundingClientRect().right]);
       assert.ok(Math.abs(a - b) < 1, `even margins at ${n} across: ${a} and ${b}`);
     };
     await wide(2);

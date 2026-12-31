@@ -72,7 +72,7 @@ ask them on the PR. Either way, thank them there.
 
 ## Shared UI pieces come from one rule set
 
-A piece many pages share (the filter bar `.find-row`/`.find-bar`, and the like) is styled once in
+A piece many pages share (the search pill `.app-header`, and the like) is styled once in
 `web/m/style.css` and used as is; a page never styles its own variant, because per-page copies drift
 (one filter pinned, one hidden under the header, one scrolling away) and only the user sees all of them.
 

@@ -46,16 +46,15 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 .seg button:hover { color: var(--fg); }
 .seg button[aria-pressed="true"] { color: var(--fg); background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .15); }
 @media (max-width: 1023px) { .seg span { display: none; } }
-/* The filter bar is the app's (its .find-bar lines, inlined with the tokens); its buttons sit in the pill.
-   Inside the app (its Scratch page), the app names the page and pads its sides, so the header goes
-   (the app keeps Grid/List: each side posts it). Room under the last card for a phone's tab bar, which floats over this frame. */
-.find-bar :is(.act, .seg) { min-height: 36px; background: none; }
-.find-bar svg { flex: none; }
-html { scroll-padding-top: 64px; } /* focus moving up lands below the pinned filter, as in the app's lists */
-.empty .find-bar > :not(.find-back, #shelf) { display: none; } /* nothing to filter, select or lay out: Back and Archived stay */
-.empty #shelf { margin-left: auto; }
-.framed main { padding: 12px 0 120px; }
-.framed header { display: none; }
+/* Inside the app (its Scratch page), the app names the page and pads its sides: of the header,
+   only its controls stay (the app keeps Grid/List: each side posts it), and its search finds a page.
+   Room under the last card for a phone's tab bar, which floats over this frame. */
+.framed main { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; padding: 12px 0 120px; }
+.framed header { display: contents; }
+.framed header > :not(.seg, .act) { display: none; }
+.framed :is(.seg, .act) { order: 1; height: 44px; margin-bottom: 12px; }
+.framed :is(#cards, #empty, #none) { order: 2; flex-basis: 100%; }
+.empty :is(#select, .seg) { display: none; } /* nothing to select or lay out: Archived stays */
 /* The pane's own pages (?pane=, from its Links): a chip to drop the filter, its newest raised. */
 #from { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
 #from button { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 3px 10px; font: inherit; font-weight: 600; color: var(--accent); background: var(--accent-bg); border: 0; border-radius: 999px; cursor: pointer; }
@@ -75,7 +74,7 @@ p { margin: 0; overflow-wrap: anywhere; }
 .pub.failed { color: var(--red); }
 /* Select, then Archive (Restore and Delete in the archive): a bar over the cards, a tick on each. */
 .act, #bar button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; font: inherit; font-size: 14px; color: var(--fg); text-decoration: none; background: var(--raised); border: 0; border-radius: 8px; cursor: pointer; }
-/* At the bottom, on screen however far it scrolls while the filter keeps its pin at the top: in thumb's reach
+/* At the bottom, on screen however far it scrolls: in thumb's reach
    on a phone, above the app's floating tab bar inside the app there, else above the home indicator. */
 #bar { position: fixed; inset: auto 8px 8px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
 .selecting main { padding-bottom: 200px; }
@@ -93,7 +92,7 @@ p { margin: 0; overflow-wrap: anywhere; }
 a { color: var(--accent); }
 @media (max-width: 599px) { .act span, #bar [data-act] svg { display: none; } header { gap: 8px; } h1 { font-size: 24px; } .act, .seg button { padding: 0 8px; } }
 .tabbed #bar { bottom: 88px; } /* the app's floating tabs show (below its wide layout, which it tells this frame) */
-/* In the app on touch a long press is the way in, so the filter gets Select's room (in a tab of
+/* In the app on touch a long press is the way in, so Select shows no button (in a tab of
    its own Select stays: it opens the app's Scratch). It stays in the tab
    order (a keyboard or a screen reader on a tablet), shown once it has the focus. */
 @media (pointer: coarse) { .framed #select:not(:focus-visible) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); } }
@@ -102,10 +101,10 @@ a { color: var(--accent); }
 </style><script>// In <head>, so the first paint has it: a script ahead of the body's waits on the network.
 // Sandboxed like every /scratch/ page, so no localStorage: the system theme.
 document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-scheme: dark)").matches);</script></head><body><main>
-<header><h1>Scratch</h1><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
-<div class="find-row"><div class="find-bar" role="search"><button type="button" class="find-back" data-icon="back" aria-label="Back" title="Back" hidden></button><span data-icon="search"></span><input type="search" placeholder="Filter Scratch" aria-label="Filter"><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span></div></div>
+<header><h1>Scratch</h1><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
 <div id="bar" hidden><button type="button" id="cancel" data-icon="x" aria-label="Cancel" title="Cancel"></button><b id="count"></b><button type="button" id="all">All</button><button type="button" data-act="archive" data-icon="archive">Archive</button><button type="button" data-act="unarchive" data-icon="restore">Restore</button><button type="button" data-act="delete" data-icon="trash">Delete</button><button type="button" data-act="publish" data-icon="upload">Publish</button><button type="button" data-act="unpublish" data-icon="cloudoff">Unpublish</button></div>
 <p id="from" hidden><button type="button" aria-label="Show every pane's pages">From this pane <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
+<p id="none" hidden>No page here matches the search.</p>
 <section id="cards"><!--cards--></section>
 <section id="empty" hidden>
 <h2>Nothing here yet</h2>
@@ -120,21 +119,21 @@ document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-s
 const framed = window.top !== window;
 document.documentElement.classList.toggle("framed", framed);
 for (const t of globalThis.ago ? document.querySelectorAll("time") : []) t.textContent = ago(+t.dataset.t); // its script lost: no ages, the rest still works
-const box = document.querySelector("input");
+const root = document.documentElement, archived = root.classList.contains("archived");
 const from = new URLSearchParams(location.search).get("pane");
-const filter = () => { const q = box.value.trim().toLowerCase();
-  for (const a of document.querySelectorAll("article")) a.hidden = !a.dataset.q.includes(q) || !!from && a.dataset.pane !== from; };
-const mine = [...document.querySelectorAll("article")].filter((a) => from && a.dataset.pane === from);
-mine.slice(0, 3).forEach((a) => a.classList.add("hot"));
+const mine = [...document.querySelectorAll("article")].filter((a) => !(a.hidden = !!from && a.dataset.pane !== from));
+if (from) mine.slice(0, 3).forEach((a) => a.classList.add("hot"));
 document.querySelector("#from span").textContent = `${mine.length} page${mine.length === 1 ? "" : "s"}`;
 document.getElementById("from").hidden = !from;
 document.querySelector("#from button").onclick = () => location.replace("./"); // so a reload keeps every pane's
-filter();
-box.addEventListener("input", filter);
-const root = document.documentElement, archived = root.classList.contains("archived");
+// The app's search, or a tap on an agent's chip, which searches for it (in a tab of its own, a second tap clears it).
+let q = "";
+const narrow = (to) => { q = to.trim().toLowerCase(); const words = q.split(/\s+/);
+  for (const a of mine) a.hidden = !words.every((w) => a.dataset.q.includes(w));
+  document.getElementById("none").hidden = !q || mine.some((a) => !a.hidden); count(); };
+for (const b of document.querySelectorAll(".who")) b.onclick = () => framed ? parent.postMessage({ q: b.textContent.trim() }, location.origin) : narrow(q ? "" : b.textContent);
 // Live: while it is seen, the gallery asks whether its listing changed (a folder came, went or
-// changed, a thumbnail landed) and reloads to show it, unless a filter is being typed or
-// cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
+// changed, a thumbnail landed) and reloads to show it, unless cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
 // One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.
 // None once it reloads: on a daemon slower than 5s, each reload cancelled the last, unseen.
 let asking = null, asked = 0, reloading = false;
@@ -143,7 +142,7 @@ const check = () => { if (reloading || document.visibilityState !== "visible" ||
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || (spread ? later = true : reload()); }; // however late, it changed (mid-pinch: once it ends)
+  img.onload = () => { answered(); !framed && q || root.classList.contains("selecting") || (spread ? later = true : reload()); }; // however late, it changed (mid-pinch: once it ends)
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
@@ -159,12 +158,12 @@ const ICONS = { search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"
   alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>' };
 const shelf = document.getElementById("shelf");
 if (archived) { shelf.href = "./"; shelf.dataset.icon = "back"; shelf.title = shelf.firstChild.textContent = "Scratch";
-  document.querySelector("h1").textContent = "Archived"; box.placeholder = "Filter archived"; }
+  document.querySelector("h1").textContent = "Archived"; }
 for (const el of document.querySelectorAll("[data-icon]")) el.insertAdjacentHTML("afterbegin",
   `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[el.dataset.icon]}</svg>`);
 // Select, then Archive, Restore, Delete, Publish or Unpublish. The app does the deed (the sandbox can't), so outside
 // it Select opens the app's Scratch, where Delete asks first and Archive offers an Undo.
-const bar = document.getElementById("bar"), picked = () => [...document.querySelectorAll("article.picked")];
+const bar = document.getElementById("bar"), picked = () => [...document.querySelectorAll("article.picked:not([hidden])")]; // a pick the search hides stays, and is left alone
 let busy = false; // a batch sent and not yet answered: no second one
 const count = () => { const n = picked().length; document.getElementById("count").textContent = `${n} selected`;
   for (const b of bar.querySelectorAll("[data-act]")) b.disabled = busy || !n; };
@@ -186,7 +185,7 @@ document.getElementById("cards").addEventListener("click", (e) => { // a tap pic
   const card = root.classList.contains("selecting") && e.target.closest("article");
   if (!card) return;
   e.preventDefault(); e.stopPropagation(); pick(card, !card.classList.contains("picked"));
-  if (!picked().length) selecting(false); // the last one let go: done, as Photos and Gmail do
+  if (!document.querySelector("article.picked")) selecting(false); // the last one let go: done, as Photos and Gmail do
   count(); }, true);
 document.getElementById("cards").addEventListener("contextmenu", (e) => root.classList.contains("selecting") && e.preventDefault());
 document.getElementById("select").onclick = () => framed ? selecting(true) : location.assign("/m/#view=scratch");
@@ -197,7 +196,6 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") selecting(false);
 for (const b of bar.querySelectorAll("[data-act]"))
   b.onclick = () => { busy = true; count(); // once, until the app answers
     parent.postMessage({ scratch: b.dataset.act, names: picked().map((a) => a.dataset.name) }, location.origin); };
-for (const b of document.querySelectorAll(".who")) b.onclick = () => { box.value = b.textContent; filter(); };
 // Grid or list. Remembered where the browser allows it; the sandbox usually doesn't, and
 // inside the app the app keeps the choice: each side posts it to the other.
 const views = document.querySelectorAll("[data-view]");
@@ -214,7 +212,7 @@ show(kept("view") || (hash.has("list") ? "list" : "grid")); // big thumbnails fi
 // fingers' spread grows or shrinks by a factor of 4/3. The app leaves the browser's zoom on (its viewport meta), and only a
 // pinch on this gallery in Grid is taken from it, the cards growing instead (1 across is the full card); List, the
 // rest of the app and every page opened still zoom natively.
-const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px) and (pointer: coarse)");
+const cards = document.getElementById("cards"), phone = matchMedia("(max-width: 599px) and (pointer: coarse)");
 let shown = 2, spread = 0, later = false; // later: a reload asked for mid-pinch
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
 across([1, 3].includes(+kept("across")) ? +kept("across") : 2);
@@ -228,20 +226,20 @@ const move = (e) => { if (e.touches.length !== 2 || !apart(e.touches)) return; /
 document.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches);
   if (spread) document.addEventListener("touchmove", move, { passive: false }); else document.removeEventListener("touchmove", move); }, { passive: true }); // a third finger ends it
 for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) { spread = 0; document.removeEventListener("touchmove", move); if (later) { later = false; reload(); } } }); // once, though the fingers lift apart
-back.onclick = () => parent.postMessage({ back: true }, location.origin);
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) spread ? later = true : reload();
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
+  if (typeof e.data?.q === "string") narrow(e.data.q);
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if ([1, 2, 3].includes(e.data?.across)) across(e.data.across);
-  if (typeof e.data?.phone === "boolean") { back.hidden = !e.data.phone; document.documentElement.classList.toggle("tabbed", e.data.phone); } // a phone's app shows no head over this frame (Back is here), and its tabs
-  if (typeof e.data?.online === "boolean") document.documentElement.classList.toggle("online", e.data.online); // and the dot its Back had
+  if (typeof e.data?.phone === "boolean") root.classList.toggle("tabbed", e.data.phone); // a phone's app floats its tabs over this frame
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });
 // Inside the app, the pane that made a page opens there, not as a second app in this frame,
 // and a card's page in the app's full-screen viewer (the app checks it is a /scratch/ page).
 // Every other link opens a tab of its own, so this frame only ever holds the gallery: the app
 // trusts what it posts, and never what the viewer's page does.
 if (framed) {
+  parent.postMessage({ hello: true }, location.origin); // its search, view and theme
   document.head.append(Object.assign(document.createElement("base"), { target: "_blank" }));
   for (const a of document.querySelectorAll('.where a[href^="/m/#pane="]'))
     a.onclick = (e) => { e.preventDefault(); parent.postMessage({ pane: decodeURIComponent(a.getAttribute("href").slice(9)) }, location.origin); };

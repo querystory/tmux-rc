@@ -3,12 +3,12 @@
 // with its Resume. Nothing stops but the panes ticked here, and none is ticked for you.
 // `mount` is the list's row that opens the view, `warning` the dashboard's memory warning;
 // `card` is the view's body, which app.js places, as Restore's (restore.js); `link` makes
-// an anchor open a pane, as the list's rows do.
-// Two tabs, Idle and Stopped, under one search. Each row says where its session ended and,
+// an anchor open a pane, as the list's rows do; `query` is the app's search, which narrows both tabs.
+// Two tabs, Idle and Stopped. Each row says where its session ended and,
 // once the daemon has judged it (stale.verdict), whether anything is left: Done rows list
 // first, and "Select them" ticks just those. A tap on a row opens the reader: its overview
 // and last turns, with the actions its state allows.
-import { since, home, bytes, esc, paneName, FILTERS } from "/m/pane-model.js";
+import { since, home, bytes, esc, paneName, hasWords, FILTERS } from "/m/pane-model.js";
 import { renderChatMarkdown } from "/chat-markdown.js";
 
 const VERDICT = { done: ["Done", "circleCheck"], unclear: ["Unclear", "circleHelp"], loose: ["Loose end", "circleAlert"] };
@@ -33,15 +33,10 @@ export const prRow = (p, licon) => `<a class="stale-pr" href="https://github.com
 const WHO = { user: "You", assistant: "Claude" };
 const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
 
-export function setupStale({ mount, warning, request, slow, licon, logos, notice, open, link }) {
-  let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null, aim = null;
+export function setupStale({ mount, warning, query, request, slow, licon, logos, notice, open, link }) {
+  let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", reading = null, aim = null;
   const picked = new Set(), said = {}, asking = {}, card = document.createElement("div");
-  // The search keeps its own node, so typing in it never redraws it under the keyboard.
-  const [top, search, list] = ["div", "div", "div"].map((t) => document.createElement(t));
   card.className = "restore-card";
-  search.className = "find-row";
-  search.innerHTML = `<div class="find-bar">${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions"></div>`;
-  card.append(top, search, list);
   mount.onclick = warning.onclick = open;
   // A pick is the pane, process and session the user saw: one replaced under it is unpicked.
   const ident = (p) => `${p.pane_id} ${p.birth} ${p.stale.session_id}`;
@@ -49,7 +44,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const title = (x) => (x.stale ? paneName(x) : x.title || "claude");
   const ended = (x) => x.headline || x.session_summary;
   const when = (x) => (x.stale ? `idle ${since(x)} · ${bytes(x.stale.rss)}` : `stopped ${since({ state_since: x.stopped_at })} ago`);
-  const hit = (x) => [title(x), facts(x).cwd, x.headline, x.session_summary, facts(x).verdict?.about].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const hit = (x) => hasWords([title(x), facts(x).cwd, x.headline, x.session_summary, facts(x).verdict?.about].join(" "), query());
   const find = () => [...panes, ...stopped].find((y) => keyOf(y) === reading);
 
   function render() {
@@ -58,15 +53,15 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (!x) reading = null; // resumed or forgotten: back to the list
     const shown = panes.filter(hit), gone = stopped.filter(hit), chosen = shown.filter((p) => picked.has(ident(p)));
     const done = lookDone(shown), allDone = done.length && done.every((p) => picked.has(ident(p)));
-    const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p), p.headline, p.session_summary]), stopped, memory, [...picked], busy, tab, query, reading, said[reading]]);
+    const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p), p.headline, p.session_summary]), stopped, memory, [...picked], busy, tab, query(), reading, said[reading]]);
     if (key === drawn) return;
     drawn = key;
     // A redraw keeps the reader's place: the control they were on keeps focus.
     const on = card.contains(document.activeElement) && document.activeElement, was = on ? on.dataset : {};
     const at = ["pane", "read", "go", "act", "tab", "resume", "forget"].find((k) => was[k]);
-    // In sight before the redraw: inside the scroller, below the pinned filter and above the sticky bar rather than behind either.
-    const [pin, bar] = on ? [card.querySelector(".find-row:not([hidden])"), card.querySelector(".restore-actions")] : [], v = document.getElementById("landing").getBoundingClientRect();
-    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > (pin ? pin.getBoundingClientRect().bottom : v.top) && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
+    // In sight before the redraw: inside the scroller, and a row above the sticky bar rather than behind it.
+    const bar = on && card.querySelector(".restore-actions"), v = document.getElementById("landing").getBoundingClientRect();
+    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > v.top && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
     mount.innerHTML = `${licon("history", 18)}<span><strong>Old sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;
@@ -80,12 +75,11 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
       <button type="button" class="stale-go" data-read="${esc(keyOf(y))}">${logo(16)}<span class="stale-body"><b>${esc(title(y))}</b>
       <small>${esc(home(facts(y).cwd))} · ${esc(when(y))}</small>
       ${ended(y) ? `<span class="stale-ended">${esc(ended(y))}</span>` : ""}${verdict(facts(y))}</span>${licon("chevron", 16)}</button></div>`;
-    search.hidden = !!x;
     if (x) {
       const f = facts(x), t = said[reading], dis = busy ? " disabled" : "";
-      top.innerHTML = `<button type="button" class="stale-back" data-act="back">${licon("back", 16)}Old sessions</button>
-        <div class="stale-head">${logo(20)}<div><h2>${esc(title(x))}</h2><small>${esc(home(f.cwd))} · ${esc(when(x))}</small></div></div>`;
-      list.innerHTML = `<div class="stale-acts">${x.stale
+      card.innerHTML = `<button type="button" class="stale-back" data-act="back">${licon("back", 16)}Old sessions</button>
+        <div class="stale-head">${logo(20)}<div><h2>${esc(title(x))}</h2><small>${esc(home(f.cwd))} · ${esc(when(x))}</small></div></div>
+        <div class="stale-acts">${x.stale
         ? `<a class="primary" data-go="${esc(x.pane_id)}">${licon("terminal", 16)}Open pane</a><button type="button" data-act="stop1"${dis}>${licon("power", 16)}Stop and keep resumable</button>`
         : `<button type="button" class="primary" data-resume="${esc(f.session_id)}"${dis}>${licon("play", 16)}Resume</button><button type="button" data-forget="${esc(f.session_id)}" title="Drop its Resume; the conversation stays on disk"${dis}>${licon("trash", 16)}Forget</button>`}</div>
         <div class="stale-over">${f.verdict?.about || x.session_summary ? `<p><span class="stale-k">About</span>${esc(f.verdict?.about || x.session_summary)}</p>` : ""}
@@ -95,20 +89,19 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         ${t?.error ? `<p class="muted">${esc(t.error)}</p>` : ""}${!t ? '<p class="muted">Reading its transcript...</p>'
           : `<div class="stale-turns">${t.turns.map(([who, text]) => `<div class="stale-turn ${esc(who)}"><b>${WHO[who] || esc(who)}</b>${who === "assistant" ? `<div class="chat-markdown">${renderChatMarkdown(text)}</div>` : esc(text)}</div>`).join("")}</div>`}`;
     } else {
+      const none = (what) => `<p class="muted">No ${what} sessions${query() ? " match the search" : ""}.</p>`;
       const seg = (k, label, n) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${label} <span>${n}</span></button>`;
-      top.innerHTML = '<div class="landing-head"><h2>Old sessions</h2></div>';
-      const tabs = `<div class="stale-tabs">${seg("idle", "Idle", shown.length)}${seg("stopped", "Stopped", gone.length)}</div>`;
-      const none = (what) => `<p class="muted">${query.trim() ? `No ${what} sessions match.` : `No ${what} sessions.`}</p>`;
-      list.innerHTML = tabs + (tab === "stopped"
-        ? `<p class="muted">Stopped here; the conversation is kept. Tap one to read it, then Resume or Forget.</p>${gone.length ? gone.map(row).join("") : none("stopped")}`
+      card.innerHTML = `<div class="landing-head"><h2>Old sessions</h2></div>
+        <div class="stale-tabs">${seg("idle", "Idle", shown.length)}${seg("stopped", "Stopped", gone.length)}</div>${tab === "stopped"
+        ? `<p class="muted">Stopped here; the conversation is kept. Tap one to read it, then Resume or Forget.</p>${gone.map(row).join("") || none("stopped")}`
         : `<p class="muted">Claude sessions with no work, sub-agents, input or messages for days. Tap one to read it; tick it to stop it and keep it resumable.</p>
       ${done.length ? `<div class="stale-done">${licon("circleCheck", 16)}<span><b>${done.length} look done</b><small>Nothing left to do in them</small></span>
         <button type="button" data-act="done"${busy ? " disabled" : ""}>${allDone ? "Clear" : "Select them"}</button></div>` : ""}
       ${shown.length ? `${shown.map(row).join("")}<div class="restore-actions">
         <button type="button" class="primary fab" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length}<span> and keep resumable (${total(chosen)})</span>` : "Stop and keep resumable"}</button>
-        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`);
+        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`}`;
     }
-    list.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
+    card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
     // Into the reader, focus is on its way back; out of it, on the row it was opened from.
     const to = aim || (at && `[data-${at}="${CSS.escape(was[at])}"]`);
     aim = null;
@@ -150,7 +143,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     }
     if (asking[key] === ask) { said[key] = got; render(); }
   }
-  card.addEventListener("input", (e) => { if (e.target.type === "search") { query = e.target.value; render(); } });
+  const read = (key) => { reading = key; aim = '[data-act="back"]'; load(key, said[key]?.n || TURNS); render(); card.scrollIntoView?.(); };
   card.addEventListener("change", (e) => {
     const id = e.target.dataset.pane;
     if (id) { if (e.target.checked) picked.add(id); else picked.delete(id); render(); }
@@ -162,7 +155,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (!b) return;
     const shown = panes.filter(hit), tap = b.dataset.act;
     if (b.dataset.tab) { tab = b.dataset.tab; render(); }
-    if (b.dataset.read) { reading = b.dataset.read; aim = '[data-act="back"]'; load(reading, said[reading]?.n || TURNS); render(); card.scrollIntoView?.(); }
+    if (b.dataset.read) read(b.dataset.read);
     if (tap === "back") { tab = find()?.stale ? "idle" : "stopped"; aim = `[data-read="${CSS.escape(reading)}"]`; reading = null; render(); }
     if (tap === "more") load(reading, said[reading].n + MORE);
     if (tap === "stop1") stop([find()]);
@@ -179,5 +172,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     stopped = data.stopped || []; memory = data.memory || {};
     render();
   };
-  return { card, update };
+  // What the app's search finds: the stopped as rows, the idle as a count, as they are panes in its list.
+  const hits = () => stopped.filter(hit)
+    .map((x) => ({ key: keyOf(x), row: `<button type="button" data-read="${esc(keyOf(x))}">${licon("history")}<span>${esc(title(x))}</span><time>${since({ state_since: x.stopped_at })}</time></button>` }));
+  const show = (to) => { tab = to; reading = null; render(); };
+  return { card, update, render, hits, idle: () => panes.filter(hit).length, read, show };
 }

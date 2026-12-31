@@ -13,8 +13,8 @@ const gallery = (spread = 0) => { // spread: a pinch under way
   const g = { asks: [], now: 1e6, reloads: 0 };
   class Image { constructor() { g.asks.push(this); } }
   const location = { reload: () => g.reloads++ }, parent = {};
-  [g.check, g.reload, g.later] = new Function("Image", "Date", "document", "location", "box", "root", "archived", "spread", `let later = false; ${source}; return [check, reload, () => later];`)(
-    Image, { now: () => g.now }, { visibilityState: "visible" }, location, { value: "" }, { classList: { contains: () => false } }, false, spread);
+  [g.check, g.reload, g.later] = new Function("Image", "Date", "document", "location", "root", "archived", "spread", "framed", "q", `let later = false; ${source}; return [check, reload, () => later];`)(
+    Image, { now: () => g.now }, { visibilityState: "visible" }, location, { classList: { contains: () => false } }, false, spread, true, "");
   new Function("addEventListener", "parent", "reload", "location", "spread", `let busy, later; ${listen}`)((_, f) => { g.message = f; }, parent, g.reload, location, spread);
   g.appReload = () => g.message({ source: parent, data: { reload: true } });
   return g;
@@ -29,7 +29,7 @@ test("a change found mid-pinch, or the app's reload asked then, waits for the pi
 });
 
 test("the queued reload runs once, though the two fingers lift apart", () => {
-  const ends = html.slice(html.indexOf('for (const type of ["touchend"'), html.indexOf("back.onclick"));
+  const ends = html.slice(html.indexOf('for (const type of ["touchend"'), html.indexOf('addEventListener("message"'));
   const heard = {}, at = { reloads: 0 };
   new Function("document", "reload", "move", `let spread = 140, later = true; ${ends}`)(
     { addEventListener: (type, f) => { heard[type] = f; }, removeEventListener: () => {} }, () => at.reloads++, null);

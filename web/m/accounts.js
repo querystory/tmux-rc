@@ -74,7 +74,7 @@ export const familied = (p, family) => family ? { ...p, name: `${p.name} · ${fa
 const dot = (p, says = "") => `<i class="acct-dot" style="--a:var(--acct-${p.color})"${says && ` role="img" aria-label="${esc(says)}" title="${esc(says)}"`}></i>`;
 // An account's chip: its colour and name, after `lead` (Plan usage's provider logo), before `after`.
 export const badge = (p, after = "", lead = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${lead}${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
-export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
+export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, chips, clearChip, clearAll }) {
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
   // app.js routes it here through follow().
@@ -136,8 +136,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   }
 
   // ---- the filter: "Account" in the filter menu (both layouts; app.js places it), and the
-  // active filters' chips, which also name the wide list's state filters (chips) and the
-  // search box's text (query), app.js's; app.js places them too.
+  // active filters' chips, which also name the wide list's state filters (chips);
+  // app.js places them too.
   const filterGroup = document.createElement("div");
   filterGroup.id = "acct-filter"; filterGroup.setAttribute("role", "group"); filterGroup.ariaLabel = "Account";
   const pill = document.createElement("div");
@@ -152,21 +152,20 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     filterGroup.hidden = !any();
     draw(filterGroup, any() ? '<hr><div class="menu-sec">Account</div>' + opts.map(([p, name]) =>
       `<button type="button" class="acct-opt" data-acct="${esc(p ? key(p) : "")}" aria-pressed="${p ? on.includes(p) : !on.length}">${!p ? '<i class="acct-dot none"></i>' : dot(several(p.provider) ? p : { color: "none" })}<span>${p ? esc(name) : 'All<span class="acct-all"> accounts</span>'}</span></button>`).join("") : "");
-    const q = query(), more = chips(), clear = (what, attr = "") => `<button type="button" ${attr} aria-label="Clear the ${esc(what)}" title="Clear">${licon("x", 11)}</button>`;
+    const more = chips(), clear = (what, attr = "") => `<button type="button" ${attr} aria-label="Clear the ${esc(what)}" title="Clear">${licon("x", 11)}</button>`;
     const chip = (attr, label, what, dot = "") => `<span class="acct-badge" ${attr}>${dot}<span>${esc(label)}</span>${clear(what)}</span>`;
     // Each kind's chips after its dim label, named as the menu names them; the label holds on
     // to its first chip, so a wrap never strands it at a line's end.
     const kind = (label, chips) => chips.length ? `<span class="pill-lead"><span class="pill-kind">${label}</span>${chips[0]}</span>${chips.slice(1).join("")}` : "";
-    const n = on.length + !!q + more.length;
+    const n = on.length + more.length;
     pill.hidden = !n;
     const of = (name, dot) => more.filter(([k]) => k === name).map(([, k, label]) => chip(`data-chip="${esc(k)}"${dot ? ` data-s="${esc(k)}"` : ""}`, label, label, dot));
     draw(pill, pill.hidden ? "" : kind("State", of("State", '<i class="acct-dot"></i>')) + kind("Agent", of("Agent", ""))
       + kind("Account", on.map((p) => badge(p, clear(`${p.name} filter`, `data-acct="${esc(key(p))}"`))))
-      + kind("Search", q ? [chip("data-q", `"${q}"`, "search")] : [])
       + (n > 1 ? '<button type="button" class="pill-clear" data-all>Clear all</button>' : ""));
   }
   filterGroup.onclick = (e) => { const b = e.target.closest("[data-acct]"); if (b) setFilter(b.dataset.acct); };
-  pill.onclick = (e) => { const b = e.target.closest("button"); if (b) "all" in b.dataset ? clearAll() : b.closest("[data-q]") ? clearQuery() : b.closest("[data-chip]") ? clearChip(b.closest("[data-chip]").dataset.chip) : setFilter(b.dataset.acct); };
+  pill.onclick = (e) => { const b = e.target.closest("button"); if (b) "all" in b.dataset ? clearAll() : b.closest("[data-chip]") ? clearChip(b.closest("[data-chip]").dataset.chip) : setFilter(b.dataset.acct); };
 
   // ---- usage: named by profile, filtered, and with several, one strip (usage.js byUrgency) ----
   // A meter's account is the profile of its first listed dir; one no longer listed (removed)

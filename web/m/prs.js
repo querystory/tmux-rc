@@ -2,7 +2,7 @@
 // the panes (/api/prs), to compare at a glance, with how long it has waited, the session it came
 // from and the user's one move. The rest are under one folded line that counts them. It is kept
 // fresh only while it is on screen.
-import { esc, plainClick, hasWords } from "/m/pane-model.js";
+import { esc, hasWords, plainClick } from "/m/pane-model.js";
 import { issues, lastFetched, span, total } from "/m/pr-entry.js";
 
 const GROUPS = [["call", "Your call"], ["ready", "Ready"], ["more", "more"]];
@@ -19,7 +19,7 @@ export function within(prs) {
 const read = (p) => total(p.size)?.reduce((a, b) => a + b) ?? 1e9;
 export const SORTS = { latest: ["Latest touched", (a, b) => b.since - a.since], waiting: ["Waiting longest", (a, b) => a.since - b.since], smallest: ["Smallest first", (a, b) => read(a) - read(b)] };
 const SORT_KEY = "tmuxrc-prs-sort";
-// Those a search finds: by number when it is one (#82 or PR 82 is 82, 820 and up, 82 itself first), else
+// Those a search finds: by number when it is one (#82, or PR 82, is 82, 820 and up, 82 itself first), else
 // each of its words in the title, the repository, the link or the session's name.
 export function find(prs, query, session = () => "") {
   const number = query.trim().match(/^(?:PR\s*)?#?(\d+)$/i)?.[1];
@@ -70,16 +70,16 @@ export const task = (p, reason, until) => until
   : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review.`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
-export function setupPrs({ showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
+// `query` is the app's search, which narrows the page; `searching` says whether its results show, `repaint` draws what it found anew.
+export function setupPrs({ query, searching, repaint, showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
   const card = document.createElement("section"), nodes = new Map();
   card.className = "prs-view";
-  card.innerHTML = `<div class="find-row"><div class="find-bar" role="search">${licon("search", 16)}<input type="search" placeholder="Find by number, title or session" aria-label="Find a pull request" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>${licon("x", 18)}</button></div></div><div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><p class="pr-late pr-behind" role="status"></p><div class="pr-head" aria-hidden="true"><span>State</span><span>Reviewers</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
+  card.innerHTML = `<div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><p class="pr-late pr-behind" role="status"></p><div class="pr-head" aria-hidden="true"><span>State</span><span>Reviewers</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
     `<details class="pr-group" data-group="${g}"${g === "more" ? "" : " open"} hidden><summary><h3>${title}</h3> <span class="pr-n"></span></summary><div></div></details>`).join("")}<p class="pr-none muted" hidden></p>
     <div class="pr-pick" hidden><button type="button" data-pick="cancel">Cancel</button><span></span><button type="button" class="primary" data-pick="merge"></button></div>
     <dialog class="pr-confirm" aria-labelledby="pr-confirm-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="pr-confirm-title"></h2></div><p class="muted">Each session is sent "merge" and the link of each of its own, one at a time.</p><div class="pr-sessions"></div><button type="button" class="primary" data-pick="go"></button><button type="button" data-pick="close">Cancel</button></dialog>`;
   const $ = (sel) => card.querySelector(sel);
-  const input = $("input"), folds = [...card.querySelectorAll(".pr-group")];
-  const sort = $("select");
+  const sort = $("select"), folds = [...card.querySelectorAll(".pr-group")];
   try { sort.value = localStorage.getItem(SORT_KEY); } catch {}
   if (!SORTS[sort.value]) sort.value = "latest";
   picker(sort)();
@@ -205,19 +205,19 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
       : `${data.failed ? `${data.read_at ? "Not refreshed: " : ""}${data.failed}. ` : ""}${data.read_at ? `As of ${span(now - data.read_at)} ago` : ""}`);
     text($(".pr-behind"), stale(data?.prs || []));
   }
+  const match = (prs, q) => find(prs, q, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; });
   function render() {
     const want = wanted && data?.prs.find((p) => p.url === wanted && p.state === "ready");
     if (want || (data?.complete && !data.failed && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
-    if (want) { input.value = ""; entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }
-    const old = new Map(nodes), query = input.value.trim(), found = data ? find(data.prs.toSorted(SORTS[sort.value][1]), query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; }) : [];
-    if (query && !folded) { folded = folds.map((d) => d.open); for (const d of folds) d.open = true; } // a match is never behind a fold
-    else if (!query && folded) { folds.forEach((d, i) => { d.open = folded[i]; }); folded = null; }
+    if (want) { entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }
+    const old = new Map(nodes), sorted = match(data?.prs.toSorted(SORTS[sort.value][1]) || [], query());
+    if (query() && !folded) { folded = folds.map((d) => d.open); for (const d of folds) d.open = true; } // a match is never behind a fold
+    else if (!query() && folded) { folds.forEach((d, i) => { d.open = folded[i]; }); folded = null; }
     if (want) $(`[data-group="${want.group}"]`).open = true; // after the folds a search put back
-    $(".search-clear").hidden = !input.value;
     nodes.clear();
     for (const url of picked) if (!data?.prs.some((p) => p.url === url && p.state === "ready")) picked.delete(url); // merged meanwhile
     for (const [group] of data ? GROUPS : []) {
-      const list = found.filter((p) => p.group === group), box = $(`[data-group="${group}"]`), into = box.lastElementChild;
+      const list = sorted.filter((p) => p.group === group), box = $(`[data-group="${group}"]`), into = box.lastElementChild;
       box.hidden = !list.length;
       if (group === "more") text(box.querySelector("h3"), `${list.length} more`);
       text(box.querySelector(".pr-n"), group === "more" ? within(list) : list.length);
@@ -229,29 +229,27 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
       });
       if (cards.length !== into.children.length || cards.some((c, i) => c !== into.children[i])) into.replaceChildren(...cards);
     }
-    $(".pr-none").hidden = !data?.complete || found.length > 0;
-    text($(".pr-none"), query ? `Nothing matches "${query}" among the ${data?.prs.length} open pull requests from your panes.` : "No pull requests from your open panes.");
+    $(".pr-none").hidden = !data?.complete || sorted.length > 0;
+    text($(".pr-none"), query() ? "No pull requests match the search." : "No pull requests from your open panes.");
     tick();
     paintPicks();
     if (want) requestAnimationFrame(() => nodes.get(want.url)?.querySelector(".pr-hold textarea")?.scrollIntoView({ block: "center" })); // after the view's own scroll keeping (steady)
     return card;
   }
   async function refresh() {
-    clearTimeout(timer);
-    if (!card.isConnected || document.hidden) return;
+    timer = clearTimeout(timer);
+    if (!(card.isConnected || searching()) || document.hidden) return;
     if (asking) { again = true; return; } // asked while an answer is on its way, which may predate a send: once more after it
     asking = true;
     const n = ++asks;
     try { data = keep(await request("/api/prs")); reads = n; entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
-    showMoves(render)();
+    timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS); // before the painting, whose `hits` asks when none is due
+    showMoves(() => { render(); repaint(); })();
     if (again) { again = false; return refresh(); }
-    timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
   }
   document.addEventListener("visibilitychange", refresh);
-  const redraw = () => { showMoves.forget(2); render(); }; // the reader's own search, sort or fold
-  input.addEventListener("input", redraw);
+  const redraw = () => { showMoves.forget(2); render(); }; // the reader's own sort or fold
   sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} redraw(); };
-  $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
   // A long press is a plain one. A Cmd-, Ctrl- or Shift-click on a link is the browser's (a new tab, say), as everywhere,
@@ -301,7 +299,13 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   // anyway, as asking for a review goes to its own session), `below` where Merge anyway moves once the
   // line is open, under what is outstanding, and `ask` what a tap on either does.
   // `want`: the Needs-you item's tap, which lands on that PR's Not yet, its reason box open.
-  return { card, render, refresh, ask, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
+  // `hits`: what the app's search finds, the list read for as long as there is a query; null until it first is.
+  const hits = (query) => {
+    if (!query) return [];
+    if (!timer && !asking) refresh();
+    return data && match(data.prs, query);
+  };
+  return { card, render, refresh, ask, hits, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
     merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),
     below: anywayButton };
 }

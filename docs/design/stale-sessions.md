@@ -126,7 +126,7 @@ links into panes and would need a second interaction mode for one occasional act
 
 ## Old sessions: read before deciding
 
-The view is titled **Old sessions**, with two tabs under one search: **Idle** (the stale
+The view is titled **Old sessions**, with two tabs, both narrowed by the app's search: **Idle** (the stale
 panes and their bulk Stop) and **Stopped** (the records). Before this, a stopped session
 was a title and two buttons: nothing said what it had been doing, so Resume and Forget
 were guesses. A tap on any row now opens a read-only reader: the overview from the

@@ -42,7 +42,7 @@ everyone did was tap full screen. So a phone opened it full screen again, the to
 taken by a close, and the filter in a strip of its own over the canvas, since full screen
 covered the bar that held it. That left the graph the one view with an X in its control
 column and a tall band holding only a funnel, where every other view has the same bar. Now a
-phone has no full screen at all: the view sits under that bar (Back, the title, the filter
+phone has no full screen at all: the view sits under that bar (Back, search, the filter
 and its chips) and runs edge to edge below it, with no card border or gutter, so it gets
 nearly all the room full screen gave without being the odd view out. Back is the way out,
 as everywhere; a wider screen keeps the toggle. The Fullscreen API was passed over because an iPhone grants it to

@@ -5,10 +5,10 @@ import "./helpers/web.mjs";
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
 const focused = [], scrolled = [], bar = { clientWidth: 250, scrollLeft: 0 }; // the action bar, a control 300px along it
-const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
+const node = () => ({ dataset: {}, listeners: {}, html: "", addEventListener(t, fn) { this.listeners[t] = fn; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  // focus is recorded only when it scrolls nothing itself; the bar's top is at 750, the filter's bottom at 116
-  querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => (sel.includes("find-row") ? { top: 60, bottom: 116 } : { top: 750 }), // the pinned filter, at the scroller's top
+  // focus is recorded only when it scrolls nothing itself; the bar's top is at 750
+  querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }),
     closest: () => sel.startsWith("[data-act") && bar, offsetLeft: 300, offsetWidth: sel.includes("stop") ? 400 : 100 }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
@@ -29,9 +29,10 @@ function view(answer = { stopped: [], refused: [] }) {
     if (!init) { asked.push(url); return { turns: [["user", "Sort **these**."], ["assistant", "> Write list.md\n\nSorted **2** into `list.md`:\n- one\n- two"]], more: true }; }
     sent.push([url, JSON.parse(init.body)]); return answer;
   };
-  const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
-  const html = () => v.card.kids.map((k) => k.html).join("");
-  return { ...v, html, sent, asked, linked, notices, fail: () => { failing = true; } };
+  let query = "";
+  const v = setupStale({ mount: node(), warning: node(), query: () => query, request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
+  const html = () => v.card.html;
+  return { ...v, html, search: (q) => { query = q; v.render(); }, sent, asked, linked, notices, fail: () => { failing = true; } };
 }
 
 const tick = (card, id) => card.listeners.change({ target: { dataset: { pane: id }, checked: true } });
@@ -58,9 +59,9 @@ test("a redraw keeps the ticked checkbox focused", () => {
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
   // in sight, so kept in sight (a taller bar could cover it)
   assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', near]]);
-  // scrolled away, under the header, behind the pinned filter or the bar, or below a short window's fold with the
-  // bar further down: a background update leaves the list still
-  for (const [top, id, h] of [[-500, "%5", 800], [30, "%8", 800], [80, "%10", 800], [760, "%6", 800], [650, "%7", 600]]) {
+  // scrolled away, under the header, behind the bar, or below a short window's fold with the bar further down:
+  // a background update leaves the list still
+  for (const [top, id, h] of [[-500, "%5", 800], [30, "%8", 800], [760, "%6", 800], [650, "%7", 600]]) {
     globalThis.innerHeight = h; document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] });
   }
   assert.equal(scrolled.length, 1);
@@ -138,17 +139,15 @@ test("a stopped one reads with Resume and Forget, and shows earlier turns on a t
   assert.match(html(), /No stopped sessions/);
 });
 
-test("one search narrows both tabs", () => {
-  const { card, update, html } = view();
+test("the app's search finds a stopped session by any of its words, and opens it", async () => {
+  const { update, html, hits, idle, read, search } = view();
   update({ panes: [pane("100")], stopped: [gone] });
-  card.listeners.input({ target: { type: "search", value: "notes" } });
-  assert.match(html(), /Idle <span>0<\/span>/);
-  card.listeners.input({ target: { type: "search", value: "dusting" } }); // the About of one not yet judged
-  assert.match(html(), /Idle <span>0<\/span>/);
-  update({ panes: [{ ...pane("100"), session_summary: "Dusting the docs." }], stopped: [gone] });
-  assert.match(html(), /Idle <span>1<\/span>/);
-  card.listeners.input({ target: { type: "search", value: "notes" } });
-  assert.match(html(), /Idle <span>0<\/span>.*Stopped <span>1<\/span>.*No idle sessions match/s);
+  for (const [query, n] of [["notes", 1], ["SORTING list", 1], ["dusting", 0]]) { search(query); assert.equal(hits().length, n, query); }
+  assert.equal(idle(), 0);
+  search("notes");
+  read(hits()[0].key);
+  await settle();
+  assert.match(html(), /Saved the list/);
 });
 
 test("a failed read of earlier turns keeps the ones shown and says why", async () => {
@@ -184,15 +183,18 @@ test("an answer overtaken by a later ask is dropped", async () => {
   assert.match(html(), /Sort \*\*these\*\*\./);
 });
 
-test("Select all and Stop leave a pick the search hides", () => {
-  const { card, update, sent } = view();
-  update({ panes: [pane("100"), { ...pane("100", "%7"), title: "Queue notes" }] });
+test("Select all and Stop take only what the search shows; a pick it hides stays picked", () => {
+  const { card, update, sent, search, html } = view();
+  update({ panes: [pane("100"), { ...pane("100", "%7"), title: "Queue notes" }], stopped: [gone] });
   tick(card, "%7 100 %7");
-  card.listeners.input({ target: { type: "search", value: "tidy" } });
+  search("tidy");
+  assert.match(html(), /Idle <span>1<\/span>.*Stopped <span>0<\/span>/s);
   tap(card, { act: "all" });
   tap(card, { act: "stop" });
   assert.deepEqual(sent.at(-1), ["/api/stale/stop", { panes: [["%4", "100", "s-1"]] }]);
-  card.listeners.input({ target: { type: "search", value: "" } });
+  search("nothing like it");
+  assert.match(html(), /No idle sessions match the search/);
+  search("");
   tap(card, { act: "stop" });
   assert.deepEqual(sent.at(-1)[1].panes.map(([id]) => id), ["%7"]);
 });

@@ -1,13 +1,10 @@
 // What the Pull requests view says in few words (web/m/prs.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import "./helpers/web.mjs";
 
-const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
-const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', JSON.stringify(new URL("../web/m/pane-model.js", import.meta.url).href));
-const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, liveChip, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues } = await import(entry);
-const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { span, footprint, chips, liveChip, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues } = await import("../web/m/pr-entry.js");
+const { find, SORTS, stale, within, bySession, later, task } = await import("../web/m/prs.js");
 const { askPrs } = await import("../web/pr-links.js");
 const { sendIntent } = await import("../web/m/pane-model.js");
 
@@ -60,7 +57,7 @@ test("a diff is text, and says what it leaves out", () => {
 });
 
 test("Explain is a button until asked, then what it changes, how, and what it cut, until a push", async () => {
-  const { explainHtml: parts } = await import(entry), explainHtml = (...a) => parts(...a).join(""), icon = () => "", got = { at: "a1", what: "Beds water <themselves>.", how: ["`water` runs daily."], risks: [], trimmed: ["poetry.lock"] };
+  const { explainHtml: parts } = await import("../web/m/pr-entry.js"), explainHtml = (...a) => parts(...a).join(""), icon = () => "", got = { at: "a1", what: "Beds water <themselves>.", how: ["`water` runs daily."], risks: [], trimmed: ["poetry.lock"] };
   assert.match(explainHtml({}, "a1", icon), /data-explain aria-label="Explain"[^>]*>.*> Explain</s);
   assert.match(explainHtml({ asking: true }, "a1", icon), /data-explain [^>]* disabled>.*Reading this pull request/s);
   const shown = explainHtml({ got }, "a1", icon);
@@ -80,8 +77,7 @@ test("a search is by number, or by words in what the line says", () => {
   const prs = [[682, "Drop 82 lines"], [820, "Scratch publish"], [82, "Old one"]].map(([number, title]) => ({ number, title, repo: "example-org/shop-api", url: `https://github.com/example-org/shop-api/pull/${number}` }));
   const found = (query) => find(prs, query, (p) => p.number === 820 ? "hosted pages" : "").map((p) => p.number);
   assert.deepEqual(found("82"), [82, 820]);
-  assert.deepEqual(found("#820"), [820]);
-  assert.deepEqual(found("PR #82"), found("#82"));
+  for (const query of ["#820", "PR 820", "pr #820"]) assert.deepEqual(found(query), [820]);
   assert.deepEqual(found(prs[0].url), [682]);
   assert.deepEqual(found(" PUBLISH hosted "), [820]);
   assert.deepEqual(found("nothing"), []);

@@ -40,7 +40,8 @@ shows it as **Scratch**: a tab in the phone's tab bar, a place in the wide sideb
   that pane while it is open. Tap it to jump there. The trail runs both ways: a pane's
   overview lists, under Links, its pages still in progress and its newest one, and
   **Scratch pages** opens the gallery filtered to that pane.
-- **Filter** by typing, or tap an agent's chip; **Grid** and **List** switch between full
+- **Search** with the app's own box, which finds pages (archived ones too), sessions and pull
+  requests together; its **Scratch** heading opens the gallery on just those, to select. Tap an agent's chip to see only its pages; **Grid** and **List** switch between full
   cards and compact rows. On a narrow touch screen (a phone held upright) the grid shows two cards across or, pinched in, three:
   thumbnail, title and any failed publish (two across adds the age); pinch out to one, or
   switch to List, for the full card with its chips and published link.
