@@ -1,0 +1,14 @@
+{
+  "description": "Codex closing question in a narrow pane ending on a link it draws as \"label (url)\", the repeated address hard-wrapped mid-token onto the next row: the question gate reads the wrapped address as that one link, so the question the model quotes as it reads (once) is a text Needs-you rather than a failed parse.",
+  "current_command": "node",
+  "capture": "\u001e[visible screen]\u001f\n\u2022 Drafted the brewing guide and checked\n  every step in it.\n\n  Should I publish the [brewing guide](https://example-org.github.io/kettle/docs/brewing-guide/)\n  ([https://example-org.github.io/kettle/docs/brew](https://example-org.github.io/kettle/docs/brewing-guide/)\n  [ing-guide/](https://example-org.github.io/kettle/docs/brewing-guide/))?\n\n\u27eadim\u27eb  Worked for 2m 05s \u2022 10:31 AM\u27ea/dim\u27eb\n\n\n\u203a \u27eaplaceholder\u27ebAsk Codex to do anything\u27ea/placeholder\u27eb\n\n  GPT-6.1-Sol medium \u00b7 ~/src/acme/kettle \u00b7 Bre\u2026\n  \u2190 for agents \u00b7 ? for shortcuts",
+  "expected": {
+    "tool": "codex",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text"
+    },
+    "parse_ok": true
+  }
+}

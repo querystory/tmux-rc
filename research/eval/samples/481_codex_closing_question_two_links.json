@@ -1,0 +1,14 @@
+{
+  "description": "Codex closing question naming two links to the same address, each drawn as \"label (url)\" with the repeat captured bare (its label is its address): whichever copies of the address the model keeps or drops, the question gate reads each \"label (url)\" as its one link, so the question is a text Needs-you rather than a failed parse.",
+  "current_command": "node",
+  "capture": "\u001e[visible screen]\u001f\n\u2022 Rewrote the setup steps and the FAQ, both on\n  the one guide page, and checked every link.\n\n  Should I publish the [setup steps](https://example-org.github.io/lanterns/guide/) (https://example-org.github.io/lanterns/guide/) and\n  the [FAQ](https://example-org.github.io/lanterns/guide/) (https://example-org.github.io/lanterns/guide/)?\n\n\u27eadim\u27eb  Worked for 3m 12s \u2022 2:47 PM\u27ea/dim\u27eb\n\n\n\u203a \u27eaplaceholder\u27ebAsk Codex to do anything\u27ea/placeholder\u27eb\n\n  GPT-6.1-Sol medium \u00b7 ~/src/acme/lanterns \u00b7 Rew\u2026\n  \u2190 for agents \u00b7 ? for shortcuts",
+  "expected": {
+    "tool": "codex",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text"
+    },
+    "parse_ok": true
+  }
+}
