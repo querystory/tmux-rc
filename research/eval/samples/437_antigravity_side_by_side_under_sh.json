@@ -1,0 +1,14 @@
+{
+  "description": "Invented Antigravity CLI turn in a side-by-side pane: the agent runs under `sh -c`, so tmux names sh and the agent is found in the process tree. The host is Antigravity whatever model the status line names.",
+  "current_command": "sh",
+  "processes": [
+    "sh -c ( agy --sandbox \"$@\" ); code=$?; exit \"$code\" /run/x.exit",
+    "agy --sandbox --prompt-interactive Check the lighthouse hours"
+  ],
+  "capture": "\n> Can you check whether the lighthouse hours on the visitor page are right?\n\n○ Thought for 6.1s (Comparing the hours...)\n● Explored 1 file (visitor/hours.md)\n○ Running (curl -s https://lights.example.org/hours.json) (ctrl+o to expand)\n\n⠼ Fetching the published hours (esc to cancel, 12s)\n\n> \n\n                                      auto · Gemini Neon · high",
+  "expected": {
+    "tool": "antigravity",
+    "activity": "running",
+    "headline": "Checking the lighthouse hours against the published feed"
+  }
+}
