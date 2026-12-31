@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from shlex import quote
 
@@ -57,33 +58,50 @@ def pytest_collection_modifyitems(config, items):
 
 
 class _NoLoginShell:
-    """subprocess, but a `shell -lc cmd` runs as `shell -c cmd`."""
+    """subprocess, but a `shell -lc cmd` runs as `/bin/sh -c cmd`, which reads no startup file
+    (zsh -c still reads .zshenv, which may put the dev's agents back on PATH)."""
 
     def __getattr__(self, name):
         return getattr(subprocess, name)
 
     def run(self, argv, *args, **kwargs):
         if argv[1:2] == ["-lc"]:
-            argv = [argv[0], "-c", *argv[2:]]
+            argv = ["/bin/sh", "-c", *argv[2:]]
         return subprocess.run(argv, *args, **kwargs)
+
+
+def _node_itself(found):
+    """The node a version manager's shim `found` runs, or `found` if it can't say."""
+    with suppress(OSError, subprocess.SubprocessError, ValueError):
+        said = subprocess.run([found, "-p", "process.execPath"], capture_output=True, text=True,
+                              timeout=30, check=True, env={**os.environ, "NODE_OPTIONS": ""},
+                              ).stdout.removesuffix("\n")
+        if os.path.isabs(said) and os.path.isfile(said) and os.access(said, os.X_OK):
+            return said
+    return found
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _stubs(tmp_path_factory):
     """Stand before the real programs, for everything a test starts, whatever environment the
     app gives it: a gh that fails, so a run of the suite makes no API call, a tmux whose new
-    servers ignore the dev's tmux.conf, and a git without the dev's configuration."""
+    servers ignore the dev's tmux.conf, and a git without the dev's configuration. PATH holds
+    only these and the system's folders: the daemon passes its own PATH on (tmux.widened), so
+    the agents installed on the dev's machine would otherwise run in place of a test's stubs."""
     bin_dir = tmp_path_factory.mktemp("bin")
     executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
     for name, first in {
             "git": "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
                    "XDG_CONFIG_HOME=/dev/null",  # where a personal ignore file is
             # A test with a home of its own keeps the tmux.conf it put there.
-            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"'}.items():
-        if real := shutil.which(name):
+            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"',
+            "node": "", "python3": ""}.items():
+        if real := sys.executable if name == "python3" else shutil.which(name):
+            if name == "node":  # a version manager's shim needs the PATH dropped below
+                real = _node_itself(real)
             executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        patch.setenv("PATH", os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]))
         for key in [k for k in os.environ if k.startswith("GIT_")]:
             patch.delenv(key)  # a git hook's GIT_DIR would turn every git here on its repository
         for who in ("AUTHOR", "COMMITTER"):
@@ -91,7 +109,7 @@ def _stubs(tmp_path_factory):
             patch.setenv(f"GIT_{who}_EMAIL", "ada@example.org")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
         # (tmux.server_env), and a profile can take a second or more, every time. That one
-        # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
+        # call runs as `/bin/sh -c`; $SHELL itself, and so the server and its panes, is untouched.
         patch.setattr(tmux, "subprocess", _NoLoginShell())
         # Nor the agents installed on the dev's machine: a test that wants some names its own.
         patch.setattr(tmux, "AGENT_DIRS", ())
