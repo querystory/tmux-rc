@@ -212,7 +212,12 @@ of every unchanged screen and fell back to `window_activity`, which our own resi
 and the agents' footer redraws keep fresh: after a deploy, a fleet of panes untouched
 for days all showed the age of the last status-line refresh. The hash answers "has
 the screen moved", the version answers "can this card be reused", and only the first
-decides the clocks.
+decides the clocks. The new parser's first reading of an unchanged screen in the same activity keeps the
+clock even where it words the ask differently: the model rewords freely, and a reworded ask read off the
+same screen is no new ask. A restored state never begins after the screen last
+changed, since it was read off that screen; this also repairs cards an older daemon
+restamped at a re-read. The cost: a state entered with no screen change (a quota lift, a
+turn end only the transcript shows) comes back dated to the screen's last change.
 
 ## Failure modes
 
