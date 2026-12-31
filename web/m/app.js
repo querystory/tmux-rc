@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, hasWords, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -24,7 +24,7 @@ import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
-import { setupPrs } from "/m/prs.js";
+import { setupPrs, find } from "/m/prs.js";
 import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
@@ -514,7 +514,7 @@ function makeRow(pane) {
   button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-twin"></span><span class="row-acct"></span></span></span></span>`;
   return button;
 }
-function updateRow(button, pane) {
+function updateRow(button, pane, ungrouped = false) { // ungrouped: under no session heading
   paneLink(button, pane.pane_id);
   if (pane.pane_id === active) button.setAttribute("aria-current", "true");
   else button.removeAttribute("aria-current");
@@ -536,7 +536,7 @@ function updateRow(button, pane) {
   // after the summary, or by a Needs-you row's time, so its question keeps the full width.
   const where = button.querySelector(".row-where"), home = asks(pane) ? ageEl.parentElement : button.querySelector(".row-line");
   if (where.parentElement !== home) home.insertBefore(where, home === ageEl.parentElement ? ageEl : null);
-  text(where.firstChild, sort === "updated" || shared || pane.pinned ? sessionOf(pane) : "");
+  text(where.firstChild, sort === "updated" || shared || pane.pinned || ungrouped ? sessionOf(pane) : "");
   text(where.children[1], twinWindow(pane, panes));
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
@@ -678,6 +678,9 @@ const renderLanding = steady(() => {
   if (page === "scratch") return scratchPage();
   if (page === "prs") { const shown = prs.card.isConnected; cardView("Pull requests", prs.card); if (!shown) prs.refresh(); return prs.render(); }
   if (page === "graph") return renderGraphView(cardView("Fleet graph", graphView), panes.filter(accounts.matches), graphCtx); // the account filter scopes it, as the atlas
+  const query = $("search").value.trim();
+  $("landing-main").classList.toggle("finding", !!query);
+  if (query) return renderFinds(query);
   paintUsage(); // follows the tool chips
   // With panes, the atlas speaks for itself (its filter row is labelled); the heading is
   // only for the loading and empty states, and hides itself when blank (style.css).
@@ -688,12 +691,30 @@ const renderLanding = steady(() => {
   renderAtlas($("session-atlas"), panes.filter(accounts.matches), navigate, LOGOS, term => {
     $("search").value = term;
     filter = [];
-    renderList();
-    navigate();
-    $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
+    stayPut();
+    $("landing").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
   }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
 });
+
+// A search on the dashboard: the panes in its own scope (no state filter: it has no control for
+// one), the open PRs and the latest scratch pages, each drawn as its own view draws it. The PRs and
+// pages are re-read every 30s while it lasts, every 2s while the board is still loading.
+const finds = { prs: [], scratch: [], at: 0, complete: false };
+function renderFinds(query) {
+  if (Date.now() - finds.at > (finds.complete ? 30000 : 2000)) {
+    finds.at = Date.now();
+    Promise.allSettled([request("/api/prs").then((d) => { finds.prs = d.prs; finds.complete = d.complete; prEntries.states(d.states); }),
+      request("/api/recent?n=50").then((r) => { finds.scratch = r.scratch; })]).then(() => paintLive(renderLanding));
+  }
+  const kind = (heading, items) => items.length ? [{ heading, key: heading }, ...items] : [];
+  const session = (p) => { const live = panes.find((x) => x.pane_id === p.pane); return live ? paneName(live) : ""; };
+  const found = panes.filter((p) => accounts.matches(p) && ofAgent(p) && (!scope.session || p.session === scope.session) && matchesSearch(p, query));
+  const rows = [...kind("Sessions", found), ...kind("Pull requests", find(finds.prs, query, session)), ...kind("Scratch", finds.scratch.filter((s) => hasWords(s.title, query)))];
+  reconcile($("dash-find"), rows.length ? rows : [{ heading: finds.complete ? `Nothing matches "${query}".` : "Still reading the pull requests…", key: "none" }], (r) => r.key || r.pane_id || r.url || r.href,
+    (r) => r.heading ? Object.assign(document.createElement("h2"), { className: "session-label" }) : r.pane_id ? makeRow(r) : Object.assign(document.createElement(r.url ? "article" : "div"), { className: r.url ? "" : "drawer-recent" }),
+    (node, r) => r.heading ? text(node, r.heading) : r.pane_id ? updateRow(node, r, true) : r.url ? prEntries.paint(node, r, "find") : html(node, scratchRow(r, licon("images"))));
+}
 
 // Drag the seam between the sidebar and the main column. Width is a CSS variable the
 // grid clamps, so a stored value from a wider window can never strand the layout, and
@@ -1355,8 +1376,9 @@ function drawPage(moved = false) {
     return;
   }
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
-  const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
-  show("brand", wide || !list); show("find", wide || list);
+  const searching = !inPane && !(dashboard && page); // a phone's list and its Dashboard, whose search finds everything (renderFinds)
+  show("brand", wide || !searching); show("find", wide || searching);
+  $("search").placeholder = $("search").ariaLabel = dashboardVisible() && !page ? "Find a session, PR or scratch page" : "Find a session or pane";
   // A phone's title heads the overview and scrolls off under the bar, as Gmail's subject does;
   // its terminal has no overview, so the bar carries the title and its line, as a wide header does.
   const head = $("pane-title").parentElement, headTo = wide || view === "terminal" ? $("heading") : $("overview");
@@ -2650,7 +2672,7 @@ addEventListener("touchend", (e) => {
   edge = drag = null;
 });
 // Typing only rewrites the URL's q (url-state.js) in place: a whole route() per keystroke would refetch the pane.
-const searched = () => { writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); };
+const searched = () => { writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); if (dashboardVisible()) renderLanding(); };
 $("search").oninput = searched;
 $("clear-search").onclick = () => { $("search").value = ""; searched(); $("search").focus(); };
 function setUsageMode(mode) {
@@ -3216,7 +3238,7 @@ function placeChrome() {
   placePill();
 }
 // The active filters' chips: under search (a phone's list hides them there: its filter button
-// and the list's foot say it), and on a phone's dashboard (no search there) under its header,
+// and the list's foot say it), and on a phone's dashboard view with no search under its header,
 // so a filter is never on without saying so. There the filter button moves into the header
 // too, beside New window: the dashboard's filter row folds behind it (style.css). A card's own
 // view follows the same filters, and on a phone its head is the bar: the button and the chips go
@@ -3224,7 +3246,7 @@ function placeChrome() {
 // Plan usage follows none of them: it charts its own pick of accounts (usage-view.js), so its
 // head holds that pick's button instead, the one funnel there, and wide it sits by the range.
 function placePill() {
-  const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard;
+  const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard && !!page;
   $("app").classList.toggle("view-bar", !!viewHead); // set wide too: style.css's media query picks the phone, with no lag on a resize
   const own = page === "usage" && (usageView._filter ||= usageView.querySelector(".uv-filter")), to = own && (bar || usageView.firstChild);
   if (own && own.parentElement !== to) to.append(own); // held by the view: another view drops the head it sat in
