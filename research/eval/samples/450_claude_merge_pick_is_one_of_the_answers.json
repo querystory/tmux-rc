@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks whether to merge a green PR and recommends merging. The pick is the answer it recommends, written as one of the card's answers exactly, never just the question's own verb (\"Merge\") beside them.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ fix the crash when a recipe has no photo\n\n● #64 is green and approved: a recipe with no photo now shows a placeholder\n  instead of crashing.\n\n  Merge #64? I'd merge it.\n\n\n✻ Worked for 19s · done 3:33 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/mixbook/app on fix/no-photo | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "merge",
+      "pick": "merge it"
+    },
+    "headline": "Recipe photo crash fix #64 is green; asking whether to merge"
+  }
+}

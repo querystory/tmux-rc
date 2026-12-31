@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks the user to plug in a device and report what shows up. It needs the user's hands, so the kind is hands, not other; no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ get the flasher talking to the weather board\n\n● The flasher script is ready, but no board shows up on any serial port.\n\n  Can you plug the weather board in over USB and tell me which port appears?\n\n\n✻ Worked for 17s · done 8:44 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/skylark/firmware on feat/flasher | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "hands",
+      "pick": null
+    },
+    "headline": "Needs you to plug in the weather board and say which port appears"
+  }
+}

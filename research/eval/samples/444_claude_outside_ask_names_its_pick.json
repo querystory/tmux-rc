@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks whether to post a draft announcement to the gardening club's mailing list and says it would post it as is. Sending to other people is the user's call, so the kind is \"outside\", and the pick is the answer it recommends.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ draft the announcement for the seed swap on Saturday\n\n● The announcement is in notes/seed-swap.md: date, place, what to bring, and a\n  line asking people to label their packets.\n\n  Should I send it to the club mailing list? I'd send it as is.\n\n\n✻ Worked for 31s · done 6:02 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/fernhill/club-notes on main | Opus 5.5 | dev@example.com\n  session: +22/-0 lines · 6% ctx · 9m · $0.48\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "outside",
+      "pick": "send it as is"
+    },
+    "headline": "Seed swap announcement drafted; asking whether to send it to the club list"
+  }
+}

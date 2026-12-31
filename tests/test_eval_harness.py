@@ -115,6 +115,13 @@ def test_an_optional_question_may_be_missed_but_not_misshapen():
     assert not score_structured({}, {"question": {"answer_style": "text"}})[0]
 
 
+def test_pick_is_pins_the_whole_label():
+    want = {"question": {"answer_style": "text", "pick": "Build A", "pick_is": "Build A"}}
+    read = lambda p: {"question": {"answer_style": "text", "pick": p}}  # noqa: E731
+    assert score_structured(read("Build A"), want)[0]
+    assert not score_structured(read("A"), want)[0]
+
+
 def test_prompt_is_pins_the_quoted_line():
     want = {"question": {"prompt_is": "Decisions for you:"}}
     assert score_structured({"question": {"prompt": " Decisions for you:\n"}}, want)[0]

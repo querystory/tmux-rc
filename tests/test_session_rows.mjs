@@ -65,3 +65,28 @@ test("a row names its account and tmux session only when there are several, what
     } finally { await demo.close(); }
   }
 });
+
+test("only the reply that is the agent's pick, letter for letter, is the main button, and it leads", { skip: !browser && "no Playwright", timeout: 180000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#pane=%2511", undefined, (p) => p.route("**/api/state*", async (route) => {
+      if (/[?&]v=/.test(route.request().url())) return; // the long poll: this one state is the test's
+      const response = await route.fetch({ timeout: 60000 }), data = await response.json();
+      Object.assign(data.panes.find((pane) => pane.pane_id === "%11"), { activity: "waiting", waiting_on: "user", links: [], offers: ["PROD", "push"], question: { prompt: "Which name?", answer_style: "text", options: ["Prod", "prod"], pick: "prod" } });
+      await route.fulfill({ response, json: data });
+    }));
+    await page.locator("#options button", { hasText: "push" }).waitFor();
+    assert.deepEqual(await page.locator("#options button").allTextContents(), ["prod", "Prod", "push"]);
+    assert.deepEqual(await page.locator("#options button.default").allTextContents(), ["prod"]);
+  } finally { await demo.close(); }
+});
+
+test("an ask's line keeps its kind while snoozed, and drops it once answered", async () => {
+  const { markLine } = await import("../web/m/pane-model.js");
+  const kind = (more) => {
+    const node = { dataset: {}, classList: { toggle() {} } };
+    markLine(node, "Merge it?", { activity: "waiting", waiting_on: "user", question: { kind: "merge" }, ...more });
+    return node.dataset.kind;
+  };
+  assert.deepEqual([kind({}), kind({ snooze: { until: Date.now() / 1000 + 3600 } }), kind({ activity: "running" })], ["Merge", "Merge", ""]);
+});

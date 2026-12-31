@@ -1737,6 +1737,23 @@ def test_items_and_subject_the_model_cites_must_be_on_screen():
     assert "items" not in q and "subject" not in q
 
 
+def test_a_typed_asks_kind_is_from_the_list_and_its_pick_one_of_its_answers():
+    screen = _auto_screen("Both mocks are ready.\n\n  Which card, A or B? I'd go with B.")
+    question = {"prompt": "Which card, A or B? I'd go with B.", "answer_style": "text",
+                "options": ["A", "B"], "kind": "taste", "pick": "B"}
+    def read(**fields):
+        return classify(_pane("claude"), screen, _llm(
+            {"tool": "claude", "question": question | fields}))["question"]
+    assert (read()["kind"], read()["pick"]) == ("taste", "B")
+    assert "kind" not in read(kind="urgent") and "pick" not in read(pick="C")
+    assert "pick" not in read(pick="go with B")  # on screen, but no answer to tap
+    assert "kind" not in read(kind=["taste"])  # junk from the model drops the label, not the read
+    for tool in ("unknown", "python"):  # a program reads its own input
+        program = classify(_pane("python3"), screen, _llm(
+            {"tool": tool, "question": dict(question)}))["question"]  # classify edits it
+        assert "kind" not in program and "pick" not in program
+
+
 def test_a_block_quoted_draft_is_copyable_without_its_bars():
     draft = "Line one of the post.\n\nLine two.\nhttps://example.com/x"
     quoted = "\n".join(f"  ▎ {row}" if row else "  ▎" for row in draft.split("\n"))
@@ -1834,6 +1851,74 @@ def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     for _ in range(2):
         assert _ask(make(answer))["options"] == ["Yes, do both", "No, hold off"]
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
+
+
+def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
+    """The parse quotes the agent's recommendation; the reply call names the button that
+    gives it, so a pick never becomes a button of its own."""
+    make, calls = replies
+    asked = "Run the slow suite? I'd run it now."
+    q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
+             {"prompt": asked, "answer_style": "text", "kind": "other", "pick": "run it now"},
+             message=asked)
+    assert q["pick"] == "Yes, run it" and calls == [f'{asked}\n\nRecommends: "run it now"']
+    classify_mod._replies.clear()
+    q = _ask(make({"options": ["Yes, run it", "No"]}),  # no button named: no pick
+             {"prompt": asked, "answer_style": "text", "pick": "run it now"}, message=asked)
+    assert "pick" not in q
+    classify_mod._replies.clear()  # one it was not given is none the agent made
+    q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
+             {"prompt": asked, "answer_style": "text"}, message=asked)
+    assert "pick" not in q
+    classify_mod._replies.clear()  # nor is one the screen does not say
+    q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
+             {"prompt": asked, "answer_style": "text", "pick": "start at once"}, message=asked)
+    assert "pick" not in q and calls[-1] == asked
+    classify_mod._replies.clear()  # an either-or needs no new buttons: the pick is an offer
+    screen = _auto_screen("Tall card or short card? I'd go tall.")
+    result = classify(_pane("claude"), screen, _llm({"tool": "claude", "offers": [
+        "Tall card", "Short card"], "question": {"prompt": "Tall card or short card? I'd go tall.",
+                                                 "answer_style": "text", "pick": "tall"}}),
+        replies_fn=make({"options": [], "pick": "Tall card"}))
+    assert result["question"]["pick"] == "Tall card"
+
+
+@pytest.mark.parametrize(("options", "offers", "pick", "said", "want"), [
+    (["Build A", "Build B"], [], "build a", None, "Build A"),  # the parse's own label
+    (["Prod", "prod"], [], "prod", None, "prod"),  # two replies that differ only by case
+    (["Wait"], ["push"], "push", None, "push --tags origin"),  # the offer as the card shows it
+    (["Push"], ["push"], "push", None, "push --tags origin"),  # an exact offer beats case
+    (["Push --tags origin"], ["push"], "push", None, "Push --tags origin"),  # drawn as the reply
+    (["Straße"], [], "STRASSE", None, None),  # equal casefolded, but the phone lowers
+    (["Prod", "prod"], [], "PROD", None, None),  # two replies but for case: neither
+    (["Push --tags origin", "push --tags origin"], ["push"], "push", None, "push --tags origin"),
+    (["Push --tags origin", "PUSH --TAGS ORIGIN"], ["push"], "push", None, None),
+    ([], ["push"], "ship", {"options": [], "pick": "push"}, "push --tags origin"),
+    # A reply keeps its own words beside a code block that starts with them.
+    ([], [], "run it", {"options": ["Yes, run it", "No"], "pick": "Yes, run it "}, "Yes, run it"),
+    # The offer a reply says again goes, and the reply keeps the pick; no reply, no pick.
+    ([], ["merge it"], "merge it", {"options": ["Yes, merge it", "No"], "offers": [],
+                                    "pick": "Yes, merge it"}, "Yes, merge it"),
+    ([], ["merge it"], "merge it", {"options": ["Yes, merge it", "No"], "offers": [],
+                                    "pick": "merge it"}, None),
+    # A command is no pick, whatever button the reply call would name for it.
+    ([], [], "! make tea", {"options": ["Yes, run it", "No"], "pick": "Yes, run it"}, None),
+    ([], [], "!important", {"options": ["Yes, add !important", "No"],  # no command: no space
+                            "pick": "Yes, add !important"}, "Yes, add !important"),
+])
+def test_a_pick_is_the_exact_text_of_an_answer_left_on_the_card(
+        replies, options, offers, pick, said, want):
+    make, _ = replies
+    asked = "What next? You can say push, ship, run it, !important or merge it."
+    result = classify(
+        _pane("claude"), _auto_screen(asked), _llm({"tool": "claude", "offers": offers,
+            "question": {"prompt": asked, "answer_style": "text", "options": options,
+                         "pick": pick}}),
+        reply="```\npush --tags origin\n```\n\n```\nYes, run it tomorrow\n```",
+        replies_fn=make(said))
+    assert result["question"].get("pick") == want
+    if want:
+        assert want in [*result["question"].get("options", []), *result.get("offers", [])]
 
 
 def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):

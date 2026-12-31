@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn reports a fix, then ends on the next list item put as an either/or (\"Next is #N: X or Y?\"). The question is the user's to answer, so the pane waits on them; the agent recommends neither side, so there is no pick, and choosing between designs is taste.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ work through the open tickets for the recipe app\n\n● #56 is fixed on fix/servings: scaling a recipe now rounds eggs up to whole ones,\n  with a test for 1.5x.\n\n  Next is #57: should shopping lists group by aisle or by recipe?\n\n\n✻ Worked for 38s · done 11:20 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/mixbook/app on fix/servings | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "taste",
+      "pick": null
+    },
+    "headline": "Next is #57: asking whether shopping lists group by aisle or by recipe"
+  }
+}

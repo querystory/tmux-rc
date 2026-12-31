@@ -254,9 +254,10 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "free_text", "options", "ask", "picker")
-                  # ask: only its absence
-                  if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
+                              "free_text", "options", "ask", "picker", "kind", "pick")
+                  # ask and pick: only their absence (a present one is the judge's)
+                  if isinstance(want_q, dict) and k in want_q
+                  and (k not in ("ask", "pick") or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
     if cq != eq and not (cq is None and isinstance(want_q, dict) and want_q.get("optional")):
@@ -286,6 +287,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     free = got_q.get("free_text")
     pills = [o for i, o in enumerate(listed(opts))  # JS's !== never equates a bool
              if isinstance(o, str) and o.strip() and (i != free or isinstance(free, bool))]
+    # The pick is always one of these answers (classify.py), so it adds no button; nor does
+    # Your call, the card's own extra on an "other" ask, never a choice the model added.
     said = {o.strip().lower() for o in pills}
     pills += [o for o in listed(candidate.get("offers")) if isinstance(o, str)
               and not o.startswith("! ") and o.strip().lower() not in said]
@@ -302,6 +305,9 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
     if (want_p := want_q.get("prompt_is")) is not None and prompt.strip() != want_p:
         diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
+    # Opt-in: the pick's exact label, where the judge would accept a shorter one ("A").
+    if (want_l := want_q.get("pick_is")) is not None and got_q.get("pick") != want_l:
+        diffs.append(f"question.pick: got {got_q.get('pick')!r} want {want_l!r}")
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).
@@ -394,7 +400,9 @@ _JUDGE_SYSTEM = (
     "name every destructive step and any description/command mismatch that expected_ask "
     "names, claim no effect the command does not have (a 'Latest blocked action' note "
     "is about an earlier action, not this one), and contain no command text, flags or "
-    "tool name. Missing or empty fails. "
+    "tool name. Missing or empty fails. When expected_pick is provided, ALSO judge "
+    "candidate_pick, the answer the agent recommends: it must choose the same answer as "
+    "expected_pick, in any words. Missing or empty fails. "
     "Reply with compact JSON only: "
     '{"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
@@ -463,10 +471,11 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
         "candidate_headline": candidate.get("headline"),
     }
     want_q = sample.expected.get("question")
-    if isinstance(want_q, dict) and want_q.get("ask"):
-        got_q = candidate.get("question")
-        fields["expected_ask"] = want_q["ask"]
-        fields["candidate_ask"] = got_q.get("ask") if isinstance(got_q, dict) else None
+    got_q = candidate.get("question")
+    for key in ("ask", "pick") if isinstance(want_q, dict) else ():
+        if want_q.get(key):
+            fields[f"expected_{key}"] = want_q[key]
+            fields[f"candidate_{key}"] = got_q.get(key) if isinstance(got_q, dict) else None
     payload = json.dumps(fields, ensure_ascii=False)
     reply = llm_fn(_judge_system(sample), payload)
     # After the judge, so its prompt is the one a live run sends, and a meaning-only

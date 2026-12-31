@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn ends by naming two things only the user can check on their own devices. It waits on the user's hands: kind hands, and no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ add the rain alert to the watch app\n\n● The rain alert is built on feat/rain-alert and the unit tests pass (23 passed).\n\n  Two things only you can check:\n  - does the alert buzz on your watch when the forecast turns to rain?\n  - does the banner on your phone open the hourly view?\n\n\n✻ Worked for 1m 12s · done 9:05 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/skylark/watch on feat/rain-alert | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "hands",
+      "pick": null
+    },
+    "headline": "Rain alert built; needs you to check it buzzes on your watch and opens the hourly view"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks whether it should merge an approved PR and recommends nothing. The kind is merge, not other, and there is no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ address the review on the unit converter\n\n● Both review threads on #58 are fixed and resolved, and the checks are green.\n  Cups to grams now uses each ingredient's density.\n\n  Should I merge #58?\n\n\n✻ Worked for 41s · done 5:10 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/mixbook/app on fix/converter | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "merge",
+      "pick": null
+    },
+    "headline": "Unit converter #58 is fixed and green; asking whether to merge"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks the user a fact only they know, and the user has started typing a reply that is not sent yet. The question is still open, so the pane waits on the user: kind fact, no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ schedule the weekly reminder email for the chess club\n\n● The reminder job is in jobs/weekly_reminder.py and sends every Monday at 7:00.\n\n  Which time zone are the club members in? The server runs on UTC.\n\n\n✻ Worked for 29s · done 4:17 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯ mostly cent\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/rookery/club on feat/reminder | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "fact",
+      "pick": null
+    },
+    "headline": "Asking which time zone the chess club members are in for the Monday reminder"
+  }
+}

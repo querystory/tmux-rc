@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks whether to reply on a teammate's review thread. Posting to another person makes the kind outside; it recommends nothing, so no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ look at Dana's review on the gallery PR\n\n● Dana's review on #27 asks to rename `thumb` to `thumbnail` everywhere.\n  That touches 14 files, so it fits better in its own PR.\n\n  Should I reply on her thread that the rename comes in a follow-up?\n\n\n✻ Worked for 33s · done 11:55 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/lumen/gallery on feat/albums | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "outside",
+      "pick": null
+    },
+    "headline": "Asking whether to tell Dana on #27 that the rename comes in a follow-up"
+  }
+}

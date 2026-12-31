@@ -825,6 +825,8 @@ _ASK_SYSTEM = (
     "it."
 )
 ASK_MAX = 300  # a text question's ask: a sentence or two, well inside push.PUSH_BODY_MAX
+# What answering a typed question needs from the user (docs/design/ask-kinds.md).
+ASK_KINDS = frozenset(("merge", "hands", "outside", "undo", "fact", "taste", "other"))
 _asks: dict[tuple, str] = {}  # by (prompt, widget): one call per ask, not per tick
 
 
@@ -997,20 +999,25 @@ _REPLIES_SYSTEM = (
     'Also return "offers": those that still add something beside your options, copied '
     'exactly. Leave out an offer one of your options already says ("no" beside "No, wait"); '
     'keep one they do not ("push" beside "Yes, merge it"). An offer the question asks the '
-    "user to say always stays."
+    "user to say always stays. "
+    'When the card names the answer the agent "Recommends", also return "pick": the one of '
+    "your options or offers that gives it, copied exactly."
 )
 _replies: dict[tuple, tuple] = {}  # by question and offers: one call each, not per tick
 
 
-def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str], list[str]]:
-    """The model's reply buttons for `prompt`, and which of the card's `offers` still add
-    something beside them (all of them when there are no buttons). No buttons without a
+def _reply_options(prompt: str, replies_fn, offers: list[str],
+                   pick: str = "") -> tuple[list[str], list[str], str]:
+    """The model's reply buttons for `prompt`, which of the card's `offers` still add
+    something beside them (all of them when there are no buttons), and the button that gives
+    the agent's `pick`, which classify() checks is one of them. No buttons without a
     model or on an unusable answer (not cached: retried when the screen next changes or the
     daemon restarts, since an unchanged screen is never re-parsed). Two are asked for, an
     accept and a decline: any other count is unusable, as is an all-junk answer."""
-    key = (prompt, *offers)
+    key = (prompt, pick, *offers)
     if key not in _replies and replies_fn:
         listed = f"\n\nOffers: {json.dumps(offers)}" if offers else ""
+        listed += f"\n\nRecommends: {json.dumps(pick)}" if pick else ""
         reply = replies_fn(_REPLIES_SYSTEM, prompt + listed)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
@@ -1022,9 +1029,11 @@ def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str
                 sent = {o.casefold() for o in offers}
                 if len(_replies) > 256:
                     _replies.clear()
+                named = reply.get("pick")  # only a pick it was given: it adds none
                 _replies[key] = got, [o for o in offers if not (
-                    isinstance(kept, list) and said <= sent) or o.casefold() in said]
-    return _replies.get(key, ([], offers))
+                    isinstance(kept, list) and said <= sent) or o.casefold() in said], (
+                    named if pick and isinstance(named, str) else pick)
+    return _replies.get(key, ([], offers, pick))
 
 
 def _obvious_idle(text: str) -> bool:
@@ -1230,6 +1239,27 @@ def _from_reply(offer: str, reply: str | None) -> str:
         if hits:
             return hits.pop() if len(hits) == 1 else offer
     return offer
+
+
+def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | None:
+    """The card's own text for the answer `pick` names: a reply it is exactly, else an offer
+    (`offers`: as the screen shows each -> as the card does), else the one reply it is but
+    for case (lower(), as the phone compares them). An offer a reply says is drawn as that
+    reply, so the pick is the reply; one several replies say is drawn as none, so no pick. A
+    `! command` is its own offer's to send, never a pick."""
+    if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("! "):
+        return None
+    said = [r for r in replies if isinstance(r, str)]
+
+    def reply_of(text: str) -> str | None:
+        exact = [r for r in said if r.strip() == text.strip()]
+        blind = [r for r in said if r.strip().lower() == text.strip().lower()]
+        return exact[0] if exact else blind[0] if len(blind) == 1 else "" if blind else None
+    offer = next((o for seen, o in offers.items() if pick in (seen, o)), None)
+    if offer and not any(r.strip() == pick for r in said):
+        folded = reply_of(offer)
+        return None if folded == "" or offer.startswith("! ") else folded or offer
+    return reply_of(pick) or None
 
 
 def _fold_sends(result: dict) -> None:
@@ -1510,8 +1540,10 @@ def classify(  # noqa: PLR0913
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
-    if offers := [] if blocked else [o for o in offers if o not in ran]:
-        result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))
+    offers = [] if blocked else [o for o in offers if o not in ran]
+    on_card = {o: _from_reply(o, reply) for o in offers}
+    if offers:
+        result["offers"] = list(dict.fromkeys(on_card.values()))
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
@@ -1522,13 +1554,19 @@ def classify(  # noqa: PLR0913
             and (asked := _question_prompt(question))):
         # Buttons for the question as the phone prints it, so they read alone as it does. It
         # sees the offers as the screen shows them, never a transcript's longer text.
-        options, kept = _reply_options(_card_line(question.get("ask"), ASK_MAX)
-                                       or asked.strip(), replies_fn, offers)
+        pick = _card_line(question.get("pick"), ASK_MAX)
+        # The button drawn for a pick is no quote, so the pick itself must be on the screen.
+        view = _ask_view(text) if result.get("tool") == "claude" else visible
+        if not _quoted(pick.lower(), view.lower(), whole=True):
+            pick = ""
+        options, kept, question["pick"] = _reply_options(
+            _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn, offers,
+            "" if pick.startswith("! ") else pick)  # no button may stand in for a command
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
-            repeated = ({_from_reply(o, reply) for o in offers if o not in kept}
-                        - {_from_reply(o, reply) for o in kept})
+            repeated = ({on_card[o] for o in offers if o not in kept}
+                        - {on_card[o] for o in kept})
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1602,6 +1640,13 @@ def classify(  # noqa: PLR0913
             question.pop("keys", None)
         if style == "text" and worded:
             question["ask"] = worded
+        # An agent's typed question's kind, one of the list the card names. A program that is
+        # no known agent (agents.py) reads its own input: it gets no kind, nor a pick (below).
+        agent = isinstance(result.get("tool"), str) and result["tool"] in AGENTS
+        if style != "text" or not agent or str(question.get("kind")) not in ASK_KINDS:
+            question.pop("kind", None)
+        if style != "text" or not agent:
+            question.pop("pick", None)
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):
             question["context"] = context
@@ -1800,6 +1845,15 @@ def classify(  # noqa: PLR0913
         offers = [o for o in result.pop("offers", ()) if o not in repeated]
         if offers:
             result["offers"] = offers
+    # The answer the agent recommends is exactly one of the card's final answers, its replies
+    # or offers, never a button of its own, and no `! command` (an offer's to send).
+    if isinstance(shown, dict) and (pick := shown.pop("pick", None)):
+        rows = shown.get("options") if isinstance(shown.get("options"), list) else []
+        free = shown.get("free_text")
+        answers = [r for i, r in enumerate(rows) if i != free or isinstance(free, bool)]
+        left = {o: c for o, c in on_card.items() if c in result.get("offers", ())}
+        if named := _named_answer(pick, answers, left):
+            shown["pick"] = named
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.
