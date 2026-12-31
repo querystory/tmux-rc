@@ -1,0 +1,20 @@
+{
+  "description": "Synthetic: this session reviewed and approved a PR that another agent then merged. Its own review is work on that PR, so it stays in working_prs even though another agent made and merged it.",
+  "current_command": "claude",
+  "repository": "example-org/trail-maps",
+  "known_repositories": [
+    "example-org/dock-signs"
+  ],
+  "capture": "╭───────────────────────────────╮\n│ ✻ Welcome to Claude Code!     │\n│   cwd: /home/dev/trail-maps   │\n╰───────────────────────────────╯\n\n> review the signage agent's winter schedule PR, dock-signs #212\n\n● Bash(gh pr review 212 -R example-org/dock-signs --approve -b \"Schedule pages read right; checked all five piers.\")\n  ⎿ ✓ Approved pull request example-org/dock-signs#212\n\n● I reviewed and approved dock-signs #212: the winter schedule pages list all five piers\n  with the right hours. The signage agent then merged it this evening.\n\n✻ Worked for 2m 05s\n\n>\n  ? for shortcuts",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "working_prs": [
+      {
+        "repo": "example-org/dock-signs",
+        "number": 212
+      }
+    ],
+    "headline": "Approved dock-signs 212, which the signage agent then merged"
+  }
+}

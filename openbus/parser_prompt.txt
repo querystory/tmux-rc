@@ -463,3 +463,5 @@ For code edits, the headline must name the changed behavior and the relevant fla
 function, or API visible in the newest Update/Edit diff. That newest visible edit wins
 over diagnostic prose earlier in the capture; do not substitute an earlier discussed
 error or observation for the change shown in the added/removed lines.
+In "working_prs", the agent telling what another agent or session did, such as "its change was
+merged as #245", is discussion: that PR is the other agent's work, not this session's.
