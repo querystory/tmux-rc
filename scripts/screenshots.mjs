@@ -76,6 +76,7 @@ const SHOTS = [
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-list", PHONE, "light", ""],
   ["mobile-list-dark", PHONE, "dark", ""],
+  ["mobile-filter-sheet", PHONE, "light", "#filter=blocked", (page) => press(page, "#side-filter-picker summary")], // Clear filters atop the sheet
   // Two sessions pinned (docs/design/sidebar.md): a shell first, whose place its idleness doesn't move.
   ["mobile-pinned", PHONE, "light", "", twoPinned("#pane-list")],
   ["wide-pinned", WIDE, "light", "#pane=%259", twoPinned("#side-list")],

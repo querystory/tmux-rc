@@ -754,7 +754,7 @@ function drawList() {
   const n = filter.length + scope.tools.length + accounts.on().length + !!scope.session + !!query;
   // Named for screen readers too: in the rail the chips that say it are hidden.
   Object.assign(renderSidebar.picker.firstChild, { title: on.join(" · ") || "No filters", ariaLabel: on.length ? `Filter panes: ${on.join(" · ")}` : "Filter panes" }).dataset.n = n || "";
-  renderSidebar.clearAll.disabled = !n;
+  renderSidebar.clearAll.hidden = !n;
   idleOpt.hidden = page !== "graph"; idleOpt.mark((v) => v === idleWithin()); // a view's preference, uncounted as Group by
   // No panes means no session to open a window in: offer to start one instead — the
   // only way back after a reboot, when no tmux server is running at all.

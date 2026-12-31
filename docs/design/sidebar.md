@@ -76,7 +76,9 @@ of the sidebar, never over the list, so the list narrows in view as you pick. Ev
 narrows the list reads as one row of chips under the search, one per state, per account and
 for the keyword, each with its ×, grouped under small labels named as the menu names them
 (State, Account, Search: chips of one look read as one kind of thing), and a Clear all once
-two are on (the menu has one too); the button counts the same and its tooltip names them. The
+two are on; the menu heads its groups with Clear filters whenever one is on, and drops it
+otherwise, so on a phone it is in view as the sheet opens and adds no height with nothing to
+clear; the button counts the same and its tooltip names them. The
 chips are the rows' own account chips, small, with no "Filtered:" label: larger chips with a
 label took two lines for three filters. Each state has its list colour (amber Needs you, green
 Working, muted Just finished, neutral Idle) on its chip, its dot in the menu's State and its section's count, so the three
@@ -103,7 +105,7 @@ colour in Dark mode), and Reply, Copy and
 Snooze plain text. Green on every answer made each card loud, and read like the account pills.
 
 The phone has the same filter button beside its search, opening the menu as a bottom sheet
-with State, Account, Sort by and Clear all. It used to have a sideways-scrolling row of every
+with Clear filters (while one is on), State, Agent, Account and Sort by. It used to have a sideways-scrolling row of every
 account under search, which hid the one that was on: a list of one account's panes showed no
 sign of being filtered. Then the active filters' chips sat under search, but with the tab bar
 and the plan meters that was a third band of chrome over the list. Now nothing sits under

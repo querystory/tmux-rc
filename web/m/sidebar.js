@@ -143,10 +143,11 @@ export function setupSidebar(ctx) {
   const sessions = group("Session", {}, ctx.setSession);
   const by = group("Group by", { state: "State", session: "Session" }, (v) => { prefs.by = v; rerender(); });
   const sortBy = group("Sort by", SORTS, ctx.setSort);
-  // Clear all, at the foot: what the chips' Clear all does (app.js disables it with nothing on).
-  const clearAll = Object.assign(document.createElement("button"), { type: "button", className: "acct-opt menu-clear", textContent: "Clear all" });
+  // Clear filters, at the head so a phone's sheet shows it on opening: what the chips' Clear all
+  // does (app.js hides it with nothing on, so it takes no room then).
+  const clearAll = Object.assign(document.createElement("button"), { type: "button", className: "acct-opt menu-clear", textContent: "Clear filters" });
   clearAll.onclick = ctx.clearAll;
-  menu.append(show, agents, sessions);
+  menu.append(clearAll, show, agents, sessions);
   document.getElementById("find").append(picker);
   // The menu opens beside the list it filters, never over it: past the sidebar's edge, level
   // with the trigger, so the list narrows in view. With no room there it drops under the
@@ -460,7 +461,7 @@ export function setupSidebar(ctx) {
   render.needs = () => shown.find((g) => g.id === "need")?.panes.map((p) => p.pane_id) || []; // in the order listed, for the N key
   render.picker = picker; // the filter menu: app.js adds the account filter, then these
   render.group = group; // for app.js's own options, the graph's idle pick
-  render.views = [by, sortBy, document.createElement("hr"), clearAll];
+  render.views = [by, sortBy];
   render.clearAll = clearAll;
   render.drafts = drafts; render.compose = compose; // for the app's unsent-draft guard on reload, and what comes back after
   // Both layouts' lists call this first: a Reply closes once its pane stops needing you.
