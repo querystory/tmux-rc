@@ -4,7 +4,8 @@ Claude Code -> Codex runs Codex's own importer (its `/import`) headless, through
 `codex app-server`. Codex -> Claude Code writes a Claude transcript by the rules that importer
 follows, so both directions carry the same kind of history: messages verbatim, each tool call
 and result as a text note (cut to NOTE_CHARS), reasoning dropped (signed or encrypted, it reads
-back only on its own vendor). See docs/design/agent-accounts.md, "Move to another agent".
+back only on its own vendor). See docs/design/agent-accounts.md, "Moving a session to another
+agent".
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ GIT_S = 5.0  # how long a handoff note may wait for git
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
 # What the handoff note lists at most, as it travels in one tmux command (16 KB at most).
 FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; characters a line; paths
+ASK_CHARS = 1000  # the person's next step: at most 4 kB of UTF-8
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
@@ -70,13 +72,15 @@ def transcripts(s: Session) -> list[Path]:
     return logs
 
 
-def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None) -> str:
+def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None,
+         ask: str = "") -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
     is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
-    still be at work there. It goes on a command line, which any local user can read: paths,
-    git's file names and tool names, never the conversation. The source's id is only ever inside
-    a path, as a whole argument would read as that session running (accounts.running). `logs`:
-    the ones moved; else none, if the session was deleted since it was read."""
+    still be at work there, or do the person's `ask`. It goes on a command line, which any local
+    user can read: paths, git's file names, tool names and the ask (as a handoff's brief does),
+    never the conversation. The source's id is only ever inside a path, as a whole argument
+    would read as that session running (accounts.running). `logs`: the ones moved; else none,
+    if the session was deleted since it was read."""
     logs = [p for p in (_logs(s) if logs is None else logs) if os.path.isfile(p)]  # never raises
     agent = NAMES[s.harness]
     shown = logs[:]
@@ -108,9 +112,10 @@ def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None)
     if calls := logs and _open_calls(logs[-1]):
         out.append("Tool calls with no result yet when it was moved, so possibly unfinished: "
                    + ", ".join(map(_line, calls[-CALLS:])))
-    out += ["Please check where things stand, then say what is done and what is left.",
-            "Then wait for a reply before you edit anything:",
-            f"the {agent} window this came from may still be working in this folder."]
+    out += ["Please check where things stand, then say what is done and what is left."]
+    out += (["Then do this, which the person wrote for you:", ask.strip()] if ask.strip() else
+            ["Then wait for a reply before you edit anything:",
+             f"the {agent} window this came from may still be working in this folder."])
     return "\n".join(out)
 
 

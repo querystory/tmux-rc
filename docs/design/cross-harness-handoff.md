@@ -12,13 +12,15 @@ short brief, written by a model and checked by the person, covers all three.
 
 ## Design
 
-**AI Handoff** is the default for "Move to another agent…", from any agent tmux-rc knows to any
+**AI Handoff** is the default for "Send to another agent…" unless the brief-writing
+model is turned off, from any agent tmux-rc knows to any
 that takes an opening prompt (`prompt` in `web/m/agents.js`). The sheet and the server read the
 same registry, so the menu never offers a move the server refuses. Between Claude Code and
-Codex the port stays one tap away as **Full transcript**, and the sheet offers AI Handoff when
-it fails.
+Codex the port stays one tap away as **Full transcript**, and the sheet offers AI Handoff, when
+it is on, if it fails.
 
-**Paste** is the third choice, for every target: the same chosen turns (each cut to 8,000
+**Paste** is the third choice, for every target, and the default when the brief-writing model is
+turned off: the same chosen turns (each cut to 8,000
 characters) or the screen, word for word, as the opening message, the newest kept and the
 oldest dropped to fit 10 kB, with the same facts and the same review step. No model writes it,
 so it works when the daemon's model is off and nothing is paraphrased away; the target's own
@@ -59,7 +61,20 @@ and for when the full move is unavailable or fails.
   conversation and account (its real path); if any differs by then, nothing is sent or opened.
 - **Transcripts are untrusted.** The prompt marks them as data, and the evidence can't close its
   own data block early. The reviewed brief is the only thing the target receives.
-- **The source pane is left alone** and closed by hand: typing `/exit` could submit a draft.
+- **The source pane is left alone** unless, with Full transcript, the person ticks "Close this
+  window after it starts". Then the server closes its window by exact id and birth, the same
+  guarded and audited path as the Close menu item, once the new window shows the session as
+  its agent's own (read as Expunge reads a pane), the source still holds the agent,
+  conversation and account the sheet showed, and its transcript has not grown since it was
+  sent and ends in a finished record (the copy leaves out one still being written). A refused resume, a slow start, a changed source or a new turn closes nothing. AI Handoff and Paste offer no close: a fresh conversation gives the
+  server nothing to prove the brief was taken up (a trust prompt or late startup error looks
+  the same as a running agent). Typing `/exit` is never used: it could submit a draft.
+- **Full transcript takes an optional next step.** "What should it do next?" goes after the
+  move's own note in the resumed agent's opening prompt, in place of "wait for a reply", so the
+  person can steer the new agent (rewrite this copy, say) with the whole history behind it. It
+  rides the command line the note already uses, like a brief, so it arrives exactly when the
+  agent is ready, with no keystrokes timed against its startup. Brief and Paste need no box:
+  they are already the person's text.
 
 ## Alternatives rejected
 
