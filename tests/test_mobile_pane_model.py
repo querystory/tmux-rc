@@ -110,16 +110,10 @@ CASES = [
         False,
     ),
     (
-        "isRecent: without state_since, a short idle_seconds is recent",
+        "isRecent: without state_since, an idle pane has no age and stays recent",
         "isRecent",
-        [{"activity": "idle", "idle_seconds": 30}, NOW_MS],
+        [{"activity": "idle"}, NOW_MS],
         True,
-    ),
-    (
-        "isRecent: without state_since, a long idle_seconds is parked",
-        "isRecent",
-        [{"activity": "idle", "idle_seconds": 700}, NOW_MS],
-        False,
     ),
     (
         "isRecent: a non-idle pane is recent however old its state",
@@ -218,78 +212,12 @@ CASES = [
         [IDLE_11_MIN_AGO, ["working", "finished"], NOW_MS],
         False,
     ),
-    # lastActivity
     (
-        "lastActivity: a server-provided last_activity_at wins verbatim",
-        "lastActivity",
-        [
-            {
-                "activity": "idle",
-                "last_activity_at": 1234.5,
-                "updated_at": 9999,
-                "idle_seconds": 1,
-                "state_since": 1,
-            }
-        ],
-        1234.5,
-    ),
-    (
-        "lastActivity: falls back to updated_at minus idle_seconds",
-        "lastActivity",
-        [{"activity": "running", "updated_at": 1000, "idle_seconds": 40}],
-        960,
-    ),
-    (
-        "lastActivity: an idle pane takes the earlier of that and state_since",
-        "lastActivity",
-        [
-            {
-                "activity": "idle",
-                "updated_at": 1000,
-                "idle_seconds": 40,
-                "state_since": 900,
-            }
-        ],
-        900,
-    ),
-    (
-        "lastActivity: an idle pane keeps the fallback when state_since is later",
-        "lastActivity",
-        [
-            {
-                "activity": "idle",
-                "updated_at": 1000,
-                "idle_seconds": 40,
-                "state_since": 980,
-            }
-        ],
-        960,
-    ),
-    (
-        "lastActivity: a non-idle pane ignores state_since",
-        "lastActivity",
-        [
-            {
-                "activity": "running",
-                "updated_at": 1000,
-                "idle_seconds": 40,
-                "state_since": 900,
-            }
-        ],
-        960,
-    ),
-    (
-        "lastActivity: non-numeric fields are treated as zero",
-        "lastActivity",
-        [
-            {
-                "activity": "idle",
-                "updated_at": "soon",
-                "idle_seconds": None,
-                "state_since": "never",
-            }
-        ],
-        0,
+        "mergePanes: a changes-only answer lays its panes over those shown, in its order",
+        "mergePanes",
+        [[{"pane_id": "%1", "a": 1}, {"pane_id": "%2", "a": 1}, {"pane_id": "%3"}],
+         {"ids": ["%2", "%1"], "panes": [{"pane_id": "%2", "a": 2}]}],
+        [{"pane_id": "%2", "a": 2}, {"pane_id": "%1", "a": 1}],
     ),
     # shownAt: what the age label counts from, so lists sort by it too.
     (
@@ -299,7 +227,7 @@ CASES = [
         100,
     ),
     (
-        "shownAt: falls back to lastActivity without state_since",
+        "shownAt: falls back to last_activity_at without state_since",
         "shownAt",
         [{"activity": "idle", "last_activity_at": 900}],
         900,
@@ -352,8 +280,8 @@ AGES = ((0, "0s"), (59, "59s"), (60, "1m"), (3599, "59m"), (3600, "1h"), (86_399
 CASES += [(f"since: {secs}s ago reads {label}", "since", [idle_since(secs), NOW_MS], label)
           for secs, label in AGES]
 CASES += [
-    ("since: without state_since, falls back to lastActivity", "since",
-     [{"activity": "idle", "updated_at": NOW_S, "idle_seconds": 120}, NOW_MS], "2m"),
+    ("since: without state_since, falls back to last_activity_at", "since",
+     [{"activity": "idle", "last_activity_at": NOW_S - 120}, NOW_MS], "2m"),
     # A startup placeholder has no clock yet: no age, never "20735d" since the epoch.
     ("since: with no timestamp at all, reads no age", "since",
      [{"activity": "unknown"}, NOW_MS], ""),

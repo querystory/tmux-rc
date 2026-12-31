@@ -3,9 +3,13 @@ wait_for_state_change holds until it does. This is what makes /api/state return 
 instant a pane switch / add / activity change happens instead of on a fixed interval."""
 
 import asyncio
+import time
+from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
+from openbus import server, tmux
 from openbus import watcher as watcher_mod
 from openbus.watcher import Watcher
 
@@ -182,3 +186,42 @@ def test_booted_flips_after_inventory_publication():
     assert w.booted() is False
     w._publish_states([])
     assert w.booted() is True
+
+
+def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeypatch):
+    """Ticks move every pane's timers, which change no pane; a closed one leaves `ids`."""
+    monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
+    w = Watcher(None, use_llm=False)
+    server.app.state.watcher = w
+    peer = {"pane_id": "far:%1", "activity": "idle", "idle_seconds": 1}
+    monkeypatch.setattr(server.app.state, "fleet", SimpleNamespace(
+        seq=0, panes=lambda: [dict(peer)], machines=lambda host: [host, "far"],
+        hold=lambda wait: wait), raising=False)
+    client = TestClient(server.app)
+
+    def state(*panes, since=None):
+        w._publish_states(_states(*panes), record_history=False)
+        peer["idle_seconds"] += 1  # another machine's timers tick too
+        return client.get("/api/state", params=since and {"since": since}).json()
+
+    full = state({**A, "updated_at": 1, "idle_seconds": 1}, B, {**B, "pane_id": "%3"})
+    assert "ids" not in full and full["panes"][0]["idle_seconds"] == 1  # as before
+    delta = state({**A, "updated_at": 2, "idle_seconds": 2}, B, since=full["since"])
+    assert delta["ids"] == ["%1", "%2", "far:%1"] and delta["panes"] == []
+    delta = state({**A, "updated_at": 3}, {**B, "activity": "idle"}, since=delta["since"])
+    assert [p["pane_id"] for p in delta["panes"]] == ["%2"]
+    # The whole deck for another process's since, a garbled one, and one later than the request
+    # began, here due only once the hold ends (the clock reads `ask`, then `ask + 2` after it).
+    clock = [time.monotonic_ns()]
+    ask = clock[0]
+
+    async def hold(*_):
+        clock[0] = ask + 2
+
+    monkeypatch.setattr(server.time, "monotonic_ns", lambda: clock[0])
+    monkeypatch.setattr(w, "wait_for_state_change", hold)
+    for since in ("gone:1", f"{server.BOOT}:²", f"{server.BOOT}:{ask + 1}"):
+        clock[0] = ask
+        r = client.get("/api/state", params={"since": since, "v": w.state_version()})
+        assert r.status_code == 200 and "ids" not in r.json() and clock[0] == ask + 2
+        assert [p["pane_id"] for p in r.json()["panes"]] == ["%1", "%2", "far:%1"]

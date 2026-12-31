@@ -938,6 +938,12 @@ def export_all(request: Request, part: Annotated[list[str] | None, Query()] = No
 # How long a /api/state long-poll holds before returning unchanged (client re-holds).
 # Well under any proxy/tunnel idle timeout, matching the live stream's hold budget.
 STATE_HOLD_SECONDS = 25.0
+# A client that sends back an answer's `since` gets only the panes that changed after it. Each
+# pane's JSON as last seen, leaving out the timers every tick moves (the app counts idle time
+# from state_since), and when it changed; `since` names this process, so a restart sends all.
+BOOT = str(time.time_ns())
+TIMERS = ("updated_at", "idle_seconds")
+_seen: dict[str, tuple[str, int]] = {}
 
 
 def _history() -> History:
@@ -1249,15 +1255,17 @@ async def resume_pr_session(body: StaleBody, request: Request):
 
 
 @app.get("/api/state")
-async def get_state(request: Request, v: int | None = None, bg: int | None = None):
+async def get_state(request: Request, v: int | None = None, bg: int | None = None,
+                    since: str = ""):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
     `version`. The client immediately re-holds with that version, so a pane switch shows
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
-    icon: nobody is looking, so it does not count as a viewer."""
-    w = app.state.watcher
+    icon: nobody is looking, so it does not count as a viewer. With an answer's `since`,
+    `panes` holds only what changed after that answer and `ids` every pane id in order."""
+    w, asked = app.state.watcher, time.monotonic_ns()  # a since must be older than the ask
     if not bg and not dive.driving.get():
         w.note_deck_poll()
     # With other machines (peers.py) the version adds their changes to this watcher's, so
@@ -1271,17 +1279,26 @@ async def get_state(request: Request, v: int | None = None, bg: int | None = Non
         wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
         await (fleet.hold(wait) if fleet else wait)
     # AFTER any wait. A change wakes every open tab at once; they share one answer.
-    body, packed = await _state_answer()
+    body, packed, state, stamps = await _state_answer()
+    # A tab that sent back an answer's since gets its own answer: every id, the changed panes.
+    boot, _, at = since.partition(":")  # another process's, garbled or not yet issued: all panes
+    if boot == BOOT and at.isascii() and at.isdigit() and len(at) < 20 and int(at) < asked:
+        body = _encoded({**state, "ids": list(stamps),
+                         "panes": [s for s in state["panes"] if stamps[s["pane_id"]] > int(at)]})
+        packed = compress(body, 5)
     zipped = "gzip" in request.headers.get("accept-encoding", "")
     return Response(packed if zipped else body, media_type="application/json", headers={
         "Vary": "Accept-Encoding", **({"Content-Encoding": "gzip"} if zipped else {})})
 
 
-def _encoded_state() -> tuple[bytes, bytes]:
+def _encoded_state() -> tuple[bytes, bytes, dict, dict]:
     """The /api/state answer, plain and gzipped, made on a worker thread: for a big fleet
-    that takes long enough that on the event loop every other request waited behind it."""
-    body = _encoded(_state())
-    return body, compress(body, 5)
+    that takes long enough that on the event loop every other request waited behind it.
+    Also the answer itself and when each pane last changed, for a tab's changes-only answer
+    (runs take turns, so _seen is this run's)."""
+    state = _state()
+    body = _encoded(state)
+    return body, compress(body, 5), state, {i: at for i, (_, at) in _seen.items()}
 
 
 _state_answer = Shared(_encoded_state)
@@ -1322,8 +1339,16 @@ def _state() -> dict:
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
+    now, seen = time.monotonic_ns(), {}
+    for s in panes:
+        j = json.dumps({k: x for k, x in s.items() if k not in TIMERS}, default=str)
+        last = _seen.get(s.get("pane_id"))
+        seen[s.get("pane_id")] = last if last and last[0] == j else (j, now)
+    _seen.clear()
+    _seen.update(seen)
     return {
         "version": version,  # echo: the client re-holds on it
+        "since": f"{BOOT}:{now}",
         # This machine first, then each peer and whether it answers; one machine: none.
         "machines": fleet.machines(host) if fleet else [],
         "stale": w.is_stale(),

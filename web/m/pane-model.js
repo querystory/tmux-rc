@@ -120,7 +120,7 @@ export function markWorking(img, pane, logos) {
   if (badge.getAttribute("src") !== provider[1]) Object.assign(badge, { src: provider[1], alt: provider[0] });
 }
 // The time a row's age label counts from.
-export const shownAt = (p) => Number(p.stale?.since) || Number(p.state_since) || lastActivity(p);
+export const shownAt = (p) => Number(p.stale?.since) || Number(p.state_since) || Number(p.last_activity_at) || 0;
 // List order matches the ages shown: "now" rows first, then the youngest age.
 export const newestFirst = (a, b) => isRunning(b) - isRunning(a) || shownAt(b) - shownAt(a);
 // The list's Pinned group, in the order pinned (the daemon's `pinned`, when each was:
@@ -160,7 +160,7 @@ export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ro
 export const age = (p, nowMs) => isRunning(p) ? "now" : [since(p, nowMs), p.stale && bytes(p.stale.rss)].filter(Boolean).join(" · ");
 export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
   const since = pane.state_since == null ? NaN : Number(pane.state_since);
-  const idle = Number.isFinite(since) ? Math.max(0, nowMs / 1000 - since) : pane.idle_seconds || 0;
+  const idle = Number.isFinite(since) ? Math.max(0, nowMs / 1000 - since) : 0;
   return agentAct(pane) !== "idle" || idle < within;
 }
 // The list's sections, each its own pane set, so a filter shows exactly one section's panes:
@@ -209,6 +209,11 @@ export function catchUp(run, panes, nowMs = Date.now()) {
 // pane the caller captured, is the authority on where they want to be.
 export const stillOnPane = (hash, id) => !!id && parseHash(hash).pane === id;
 
+// A changes-only /api/state answer (`ids`, server.py `since`): its panes over those shown, in its order.
+export const mergePanes = (shown, { ids, panes = [] }) => {
+  const by = new Map([...shown, ...panes].map((p) => [p.pane_id, p]));
+  return ids.map((id) => by.get(id)).filter(Boolean);
+};
 // `launched`: a pane the app just opened, which state may not list yet (app.js openLaunched).
 export const paneDeliverable = (panes, id, launched) =>
   panes.some((pane) => pane.pane_id === id) || (!!id && launched?.id === id);
@@ -220,15 +225,6 @@ export const loadedAssetVersion = (url) => {
   try { return /\/v\/([^/]+)\//.exec(new URL(url, "https://tmux-rc.invalid").pathname)?.[1] || null; }
   catch { return null; }
 };
-
-// shownAt's fallback without state_since: the parser's timestamp when it has one, else the moment
-// the pane's state last changed, never later than when an idle pane went idle.
-export function lastActivity(pane) {
-  if (Number.isFinite(pane.last_activity_at)) return pane.last_activity_at;
-  const changed = (Number(pane.updated_at) || 0) - (Number(pane.idle_seconds) || 0);
-  const since = Number(pane.state_since);
-  return pane.activity === "idle" && since > 0 ? Math.min(changed, since) : changed;
-}
 
 // Card heading: title, label, window name, then pane ID. Like the desktop, prefer
 // the agent's title; mobile also accepts window_name when no label is available.
