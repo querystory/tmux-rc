@@ -30,6 +30,11 @@ const QUIET = ["none", "same", "unclear", "mixed"]; // says nothing either way
 // Never green: a commit written before an approval can be pushed after it, and the export doesn't say which was reviewed.
 const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
 const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, older]) => APPROVAL[older](who));
+// The same in one line, approvers of one version together, at the head of what is outstanding.
+const approval = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
+  const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
+  return who.length ? [say(who.join(", "))] : [];
+}).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
 export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => QUIET.includes(l.word) ? [] : WORDS[l.name]?.[l.word] || `${l.name}: ${l.word}`), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How long its head has run in the daemon's integration checkout; nothing where none runs, or where its state says Not live already and no older head runs.
 export const liveChip = (p) => p.live == null ? "" : p.live ? `Live ${span(Date.now() / 1000 - p.live)}` : p.older ? "Live, older head" : p.state === "notlive" ? "" : "Not live";
@@ -59,19 +64,22 @@ export function plainPr({ href, open, text, state }, change, diffs) {
 // only the latest qs-review round's findings, and has no CI; asked of GitHub (pr_github.py) it is there.
 const CI = { passed: [false, "CI passed"], failed: [true, "A CI check failed"], running: [true, "CI is still running"], none: [false, "No CI checks on the latest commit"], unread: [false, "CI: couldn't be read"] };
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review, ci, changes = [] }, words = {}) {
+export function outstanding({ state, why, threads, review, ci, changes = [], approved = {} }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
   const round = !qs?.fix ? "qs-review clean" : fix.length ? `qs-review found ${fix.length} to fix (${levels})` : "qs-review's latest round isn't clean";
-  const lines = [
+  const lines = [[false, approval({ approved })],
     threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
     ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     CI[ci] || [false, "CI: not in the export"]];
-  // The state's why first, unless a line below says it already (pull_requests.status words them alike).
-  return lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+  // Who approved it always leads, then the state's why, unless a line says it already (pull_requests.status words them alike;
+  // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
+  const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
+  if (said) said[0] ||= state !== "ready";
+  return why.startsWith("approved by ") || said ? lines : [lines[0], [state !== "ready", `${words[state] || state}: ${why}`], ...lines.slice(1)];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {
@@ -79,8 +87,8 @@ function checks(p, words) {
   if (!lines) return "";
   const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
   const found = (p.review.qs?.findings || []).map(finding).join(""); // under its round's line; a clean one is one line
-  return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${said.startsWith("qs-review") ? found : ""}`).join("")}</div>`
-    : `<div class="pr-checks"><p class="muted">${esc(lines.map(([, said]) => said).join(" · "))}</p>${found}</div>`;
+  return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${/^qs-review[ ']/.test(said) ? found : ""}`).join("")}</div>`
+    : `<div class="pr-checks"><p class="muted">${esc(lines[0][1])}</p><p class="muted">${esc(lines.slice(1).map(([, said]) => said).join(" · "))}</p>${found}</div>`;
 }
 
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;

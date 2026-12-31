@@ -196,6 +196,9 @@ test("each line says under its title what it changes, on a phone and wide", { sk
       const [title, said] = await Promise.all([".pr-name", ".pr-sum"].map((s) => entry.locator(s).boundingBox()));
       assert.match(await entry.locator(".pr-sum").textContent(), /^The order page gets a Refund button/);
       assert.ok(said.y >= title.y + title.height - 1 && Math.abs(said.x - title.x) < 2, JSON.stringify([size, title, said]));
+      const other = page.locator(".prs-view .pr-entry", { hasText: "#412" }).first();
+      await other.locator("[data-pr-open]").click();
+      assert.equal(await other.locator(".pr-checks p").first().textContent(), "No approval recorded"); // and an opened line says who approved it, or that nobody has
       await page.close();
     }
   } finally { await demo.close(); }
@@ -297,6 +300,13 @@ test("a question's pull request opens where it is asked, and reads a file's chan
       await page.mouse.click(at.x + at.width - 10, at.y + at.height / 2);
       assert.equal(await page.locator("#pr-links .pr-body").count(), open);
     }
+    const ready = page.locator("#pr-links .pr-entry", { hasText: "#413" });
+    assert.ok(await ready.locator(".pr-sum").isHidden()); // shut, a card stays short
+    await ready.locator(".pr-name b").click({ force: true });
+    assert.match(await ready.locator(".pr-sum").textContent(), /^Support can refund part of an order/); // opened, what it changes
+    assert.ok(await ready.locator(".pr-sum").isVisible());
+    assert.equal(await ready.locator(".pr-checks p").first().textContent(), "Approved by mara"); // and who approved it, on a line of its own
+    await ready.locator(".pr-name b").click({ force: true });
     await page.evaluate(() => { location.hash = "#pane=%259"; });
     await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();
     await page.evaluate(() => { location.hash = "#pane=%2548"; });
