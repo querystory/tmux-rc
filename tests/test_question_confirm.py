@@ -153,3 +153,47 @@ def test_a_failed_recapture_leaves_the_screen_unread(monkeypatch):
                         lambda pane, text, **_kw: parses.append(1) or {**ASK, "pane_id": pane.id})
     assert _tick(w)["question"] == ASK["question"]  # read again, then confirmed
     assert parses == [1]
+
+
+@pytest.mark.parametrize("batched", [True, False])
+def test_the_recapture_waits_from_the_end_of_a_slow_batch(monkeypatch, batched):
+    # A batch whose process ran from 99.5 to 100.0 may have read the menu at its very end;
+    # a pane it left out is read alone at 100.0. Either way the full interval follows.
+    monkeypatch.setattr(W, "CONFIRM_SECONDS", 1.2)
+    clock = [90.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    slept, alone = [], []
+    monkeypatch.setattr(W.time, "sleep", slept.append)
+    w = _harness(monkeypatch, ["working", "menu"], [WORK, ASK])
+    _tick(w)
+    gen = w.pane_input_generation("%1")
+    capture = W.tmux.capture_pane
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **kw: alone.append(pid) or capture(pid, **kw))
+
+    class Waves:
+        def take(self, _pane_id):
+            clock[0] = 100.0  # the batch ran half a second
+            return ("menu", 0.0, 99.5, 100.0, gen) if batched else None
+    clock[0] = 99.5
+    w._waves = Waves()
+    _tick(w)
+    assert slept == [pytest.approx(1.2)]
+    assert alone == ["%1"] * (1 if batched else 2)  # the recapture; alone, the read too
+
+
+def test_a_batch_from_before_the_recapture_is_read_again(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    w = _harness(monkeypatch, ["working", "menu", "menu", "menu, read alone"], [WORK, ASK])
+    _tick(w)
+    monkeypatch.setattr(W.time, "sleep", lambda _s: clock.__setitem__(0, 100.6))
+    _tick(w)  # the menu, confirmed by a recapture at 100.6
+    batch = ("before the menu", 0.0, 100.3, 100.4, w.pane_input_generation("%1"))
+
+    class Waves:  # taken during the confirmation, held up by the pane's lock
+        def take(self, _pane_id):
+            return batch
+    w._waves = Waves()
+    _tick(w)
+    assert W._snap_text(w.snapshots["%1"][-1]) == "menu, read alone"
