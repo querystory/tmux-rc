@@ -1903,9 +1903,9 @@ def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
 @app.get("/api/side-by-side")
 def side_by_side_runs():
     shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
-    return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
-            "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
-            "server": tmux.server_uid(),  # an entry opened on another is on none of these panes
+    server = tmux.server_uid()  # an entry opened on another is on none of these panes
+    return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot, now=server),
+            "most": side_by_side.MOST, "longest": side_by_side.LONGEST, "server": server,
             "quick": {"unset": quick_read.unset(), "cents": quick_read.cents()}}
 
 
@@ -3769,7 +3769,17 @@ def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
-    panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
+    # A visit a Mac saved before its boot id could be read names this server as
+    # 'nobootid:<pid>' if it has run since (tmux.same_server); each pane shows once, newest.
+    old = f"nobootid:{server.rpartition(':')[2]}:"
+    panes, shown = [], set()
+    for key, at in seen("pane"):
+        new = key.startswith(old) and f"{server}:{key[len(old):]}"
+        if new in alive and not tmux.same_server(old[:-1], at, server):  # asked for live panes only
+            continue
+        if (pane := alive.get(new or key)) and pane not in shown:
+            shown.add(pane)
+            panes.append({"pane_id": pane, "at": at})
     return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 

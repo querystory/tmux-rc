@@ -137,7 +137,8 @@ These come from code that expects Linux.
 
 | What you see | Why |
 | --- | --- |
-| Your workspace is not offered back after a restart, and the log says `Could not record the workspace snapshot` | It reads `/proc/sys/kernel/random/boot_id`, which macOS does not have |
+| Your workspace is not offered back after a restart, and the log says `Could not record the workspace snapshot` | It reads the tmux server's start time from `/proc`, which macOS does not have. Pane history and checkpoints do work |
+| A pinned pane's pin does not come back when its conversation is resumed in another pane | Pins follow a conversation with the same once-a-minute record as the workspace snapshot |
 | A finished Scratch page's card says **In progress**, then **Stopped**. The page itself opens | The gallery lists files with GNU `find -printf`, which macOS `find` does not support |
 | Scratch cards have no thumbnail | Playwright's browser is looked for where Linux keeps it |
 | A pane can show the wrong agent or account | Both are read from `/proc`, so on a Mac they rest on what the screen shows |
