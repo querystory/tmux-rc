@@ -106,7 +106,7 @@ change is taken as the redraw, since a look can catch it half done. This matters
 the watcher itself gives a window back, because it captures the pane milliseconds later.
 The first look after that second compares the settled screen with the one last read,
 ignoring only what a reflow changes (whitespace and box-drawing rules redrawn to the new
-width) and, as the watcher always does, timers and spinners. The same content means it was only the reflow: no activity, no parse. Anything
+width) and, as the watcher always does, timers and spinners. The same content means it was only the reflow: no activity, and no parse unless the row the user types on rewrapped (a long draft), which the terminal's resting place needs read again (live-view.md). Anything
 new, such as a question that arrived during the redraw, is the app's own and is read as
 usual. So are a screen not yet parsed and a pending question, whose answer is checked
 against the rows on screen. The comparison is exact on purpose. An app that truncates

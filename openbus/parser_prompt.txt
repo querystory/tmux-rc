@@ -181,7 +181,8 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
     {"text": "WHAT happened, human phrase — e.g. 'Reworked the file list into an activity view'",
      "file": {"path": "...", "added": <int>, "removed": <int>},   // OPTIONAL: if this event was a file edit
      "meta": "OPTIONAL short side-note for non-file events, e.g. 'ran 3 commands', 'exit 1'"}
-  ]
+  ],
+  "input_row": "the input box's ❯, › or > line as shown (an empty box: the glyph alone)"
 }
 "working_prs" is a SEMANTIC ASSOCIATION, not every PR visible or mentioned. Include a
 PR only when this pane's agent/session is actually doing work for that PR: implementing

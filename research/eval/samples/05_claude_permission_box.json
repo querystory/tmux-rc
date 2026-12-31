@@ -6,6 +6,7 @@
     "tool": "claude",
     "activity": "waiting",
     "waiting_on": "user",
+    "input_below": null,
     "question": {
       "answer_style": "menu",
       "context": "Bash command\n\n  uv run pytest -q tests/\n  Run the daemon test suite",
