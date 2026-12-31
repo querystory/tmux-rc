@@ -156,9 +156,13 @@ test("the one search finds sessions, pull requests and scratch pages together, f
       for (const what of ["Checkout flow, two variants", "Checkout on one page"]) await found.getByText(what).waitFor();
       await page.locator(list).getByText("e2e triage").waitFor(); // not Gemini's
       if (needs) assert.equal(await need.textContent(), needs); // none of them match, all still counted
-      assert.deepEqual(await found.locator("h2").allTextContents(), ["Pull requests · 1", "Scratch · 1"]);
+      assert.deepEqual(await found.locator("h2").allTextContents(), ["Pull requests · 1", "Scratch · 1", "Sessions · 1"]);
       await box.pressSequentially(" zzz"); // typing goes on, though a phone's page gave way to the list
       assert.match(await page.textContent("#empty"), /pull requests or scratch pages match "checkout zzz"/);
+      await box.fill("e"); // in nearly everything: each kind in reach, and all of it behind its heading
+      await found.getByText(/^Scratch · \d\d?$/).waitFor();
+      assert.equal(await found.evaluate((f) => [...f.children].map((n) => n.matches("h2") ? n.textContent.split(" ·")[0] : "-").join(" ")), "Pull requests - - Scratch - - Stopped sessions - Idle for days Sessions");
+      assert.ok(await found.evaluate((f) => f.offsetHeight < innerHeight * 0.75));
       await box.fill("reading list"); // a stopped session: a tap opens its reader
       await found.locator("[data-read]").click();
       await page.locator(".stale-turns").waitFor();
@@ -265,6 +269,7 @@ test("a heading over what the search found opens its page on just that, to selec
       const open = async (query, heading) => {
         if (size === browser.PHONE) await page.goto(page.url().replace(/#.*/, "#"));
         await box.fill(query);
+        await page.waitForTimeout(500); // a tap sooner after a live paint was aimed at what stood there (live-lists.js)
         await page.locator("#found h2 button", { hasText: heading }).click();
       };
       await open("/work/infra", "Idle for days"); // a folder: 2 of the 5
@@ -274,6 +279,8 @@ test("a heading over what the search found opens its page on just that, to selec
       assert.equal(await page.locator(".prs-view .pr-entry").count(), 1);
       await page.click("#clear-search");
       await page.locator('[data-group="more"]:not([open])').waitFor();
+      await open("e", "Pull requests"); // two of them listed, all of them opened
+      await page.waitForFunction(() => document.querySelectorAll(".prs-view .pr-entry").length > 2);
       await open(words, "Scratch");
       await gallery.locator("article[hidden]").first().waitFor({ state: "attached" });
       const names = await cards.evaluateAll((all) => all.map((a) => a.dataset.name));

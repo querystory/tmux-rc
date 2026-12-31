@@ -580,7 +580,7 @@ function renderList() {
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(query ? panes : subset); // a Reply a search hides comes back with it
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
-  const looking = renderFound(query);
+  const looking = renderFound(query, subset.length);
   show("empty", !subset.length && !$("found").firstChild);
   text($("empty"), looking ? "Looking through pull requests and scratch pages…" : emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
@@ -632,19 +632,19 @@ function renderList() {
   show("list-start", startable && !WIDE.matches); // wide: the dashboard's button says it
   show("landing-start", startable);
 }
-// What the one search finds beside the open panes, under them in either layout, whatever the filters
-// say: they are about panes (docs/design/sidebar.md, "One search").
+// What the one search finds beside the open panes, over them in either layout, whatever the filters
+// say: they are about panes. Two of a kind, so all are in sight; its heading opens the rest (docs/design/sidebar.md, "One search").
 let everyPage = null, lookingIn = false; // every scratch page, read as each search starts
 const readPages = () => request("/api/scratch").catch(() => everyPage || []).then((pages) => { everyPage = pages; showMoves(renderList)(); });
-function renderFound(query) {
+function renderFound(query, sessions) {
   const scratch = !!query && !$("scratch-nav").hidden, found = prs.hits(query);
   if (scratch && !lookingIn) readPages();
   lookingIn = scratch;
   const pages = (scratch && everyPage || []).filter((p) => hasWords(p.words, query)).map((p) => ({ key: p.href, row: scratchRow(p, licon("images")) }));
-  const rows = (query ? [["Idle for days", "stale", [], stale.idle()], ["Stopped sessions", "stale", stale.hits()], ["Pull requests", "prs", found || []], ["Scratch", "scratch", pages]] : [])
-    .flatMap(([heading, to, hits, n = hits.length]) => n ? [{ heading, to, n }, ...hits] : []);
+  const rows = (query ? [["Pull requests", "prs", found || []], ["Scratch", "scratch", pages], ["Stopped sessions", "stale", stale.hits()], ["Idle for days", "stale", [], stale.idle()], ["Sessions", "", [], sessions]] : [])
+    .flatMap(([heading, to, hits, n = hits.length]) => n ? [{ heading, to, n }, ...hits.slice(0, 2)] : []);
   reconcile($("found"), rows, (r) => r.heading || r.key || r.url, (r) => document.createElement(r.heading ? "h2" : r.row ? "div" : "article"), (node, r) =>
-    r.heading ? html(node, `<button type="button" data-to="${r.to}">${r.heading} · ${r.n}${licon("chevron", 14)}</button>`) : r.row ? html(node, r.row) : prEntries.paint(node, r, "found", { from: prs.merge(r), acts: prs.below(r) }));
+    r.heading ? html(node, r.to ? `<button type="button" data-to="${r.to}">${r.heading} · ${r.n}${licon("chevron", 14)}</button>` : `${r.heading} · ${r.n}`) : r.row ? html(node, r.row) : prEntries.paint(node, r, "found", { from: prs.merge(r), acts: prs.below(r) }));
   return !found || scratch && !everyPage;
 }
 // A heading opens its page, narrowed to what was found, to select among it.

@@ -379,7 +379,7 @@ dialog::backdrop { background: #0008; opacity: var(--drag, 1); } /* fades as the
 :is(.drawer-recent, #sb-recent, #found > div) time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* What search finds beside the panes: these rows, and pull requests as a pane's overview has them. */
 #found h2 { margin: 6px 16px 0; }
-#found h2 button { display: flex; align-items: center; gap: 4px; min-height: 40px; font: inherit; color: inherit; }
+#found h2 button { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0; font: inherit; color: inherit; }
 #found > div svg { flex: none; color: var(--muted); }
 #found > .pr-entry { padding: 0 16px; }
 #found > .pr-entry + .pr-entry { border-top: 1px solid var(--line); }
@@ -695,7 +695,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #find .search-clear svg { width: 15px; height: 15px; }
 /* The filter: a bordered button the box's height; on, it is tinted and counts its filters. */
 #side-list { flex: none; padding-bottom: 8px; font-size: 13px; }
-#side-list + #found + .empty { flex: none; padding: 16px; font-size: 13px; }
+#side-list + .empty { flex: none; padding: 16px; font-size: 13px; }
 /* The Sessions title's counts, muted (green is the +'s): the panes beside the title, and the
    sub-agents with the eye that says whether those are listed, right-aligned just left of the +.
    They give way, so the + never moves. */
