@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchesFilter, activityLabel, isRunning, listed, INTERNAL } from "../web/m/pane-model.js";
+import { matchesFilter, activityLabel, activityClass, isRunning, isRecent, listed, INTERNAL } from "../web/m/pane-model.js";
 
 const now = Date.now();
 const idle = { pane_id: "%3", tool: "claude", activity: "idle", state_since: now / 1000 - 3600 };
@@ -42,4 +42,14 @@ test("the app's own session is left out of the list unless picked or it needs yo
   assert.equal(listed({ ...idle, session: "work" }, ""), true);
   assert.equal(listed({ ...idle, session: `lab:${INTERNAL}` }, ""), false); // another machine's
   assert.equal(listed({ ...idle, session: `lab:${INTERNAL}` }, `lab:${INTERNAL}`), true);
+});
+
+test("a shell running a program (a dev server) reads Running but is no agent at work", () => {
+  const pane = { pane_id: "%4", tool: "shell", activity: "running", state_since: now / 1000 - 3600 };
+  assert.equal(activityLabel(pane), "Running");
+  assert.equal(activityClass(pane), "idle");
+  assert.equal(isRunning(pane), false);
+  assert.equal(isRecent(pane, now), false);
+  assert.deepEqual(["working", "finished", "idle"].filter((f) => matchesFilter(pane, [f], now)), ["idle"]);
+  assert.equal(isRunning({ ...pane, tool: "claude" }), true);
 });
