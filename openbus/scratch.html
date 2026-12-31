@@ -45,7 +45,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 .framed header > :not(.seg, .act) { display: none; }
 .framed :is(.seg, .act) { order: 1; height: 44px; margin-bottom: 12px; }
 .framed :is(#cards, #empty, #none) { order: 2; flex-basis: 100%; }
-/* The pane's own pages (?pane=, from its Links), or an agent's or account's (?by=, a tap on its chip): a chip to drop the filter, its newest raised. */
+/* The pane's own pages (?pane=, from its Links): a chip to drop the filter, its newest raised. */
 #from { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
 #from button { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 3px 10px; font: inherit; font-weight: 600; color: var(--accent); background: var(--accent-bg); border: 0; border-radius: 999px; cursor: pointer; }
 .framed #from { order: 1; flex-basis: 100%; }
@@ -95,7 +95,7 @@ a { color: var(--accent); }
 document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-scheme: dark)").matches);</script></head><body><main>
 <header><h1>Scratch</h1><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
 <div id="bar" hidden><button type="button" id="cancel" data-icon="x" aria-label="Cancel" title="Cancel"></button><b id="count"></b><button type="button" id="all">All</button><button type="button" data-act="archive" data-icon="archive">Archive</button><button type="button" data-act="unarchive" data-icon="restore">Restore</button><button type="button" data-act="delete" data-icon="trash">Delete</button><button type="button" data-act="publish" data-icon="upload">Publish</button><button type="button" data-act="unpublish" data-icon="cloudoff">Unpublish</button></div>
-<p id="from" hidden><button type="button" aria-label="Show every page"><b>From this pane</b> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
+<p id="from" hidden><button type="button" aria-label="Show every pane's pages">From this pane <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
 <p id="none" hidden>No page here matches the search.</p>
 <section id="cards"><!--cards--></section>
 <section id="empty" hidden>
@@ -114,14 +114,18 @@ const ago = (s) => { const d = Date.now() / 1000 - s;
     : d < 7 * 86400 ? `${Math.round(d / 86400)}d ago` : new Date(s * 1000).toLocaleDateString(); };
 for (const t of document.querySelectorAll("time")) t.textContent = ago(+t.dataset.t);
 const root = document.documentElement, archived = root.classList.contains("archived");
-const params = new URLSearchParams(location.search), from = params.get("pane"), by = params.get("by"), who = (b) => b.textContent.trim();
-const mine = [...document.querySelectorAll("article")].filter((a) => !(a.hidden = !!from && a.dataset.pane !== from || !!by && ![...a.querySelectorAll(".who")].some((b) => who(b) === by)));
+const from = new URLSearchParams(location.search).get("pane");
+const mine = [...document.querySelectorAll("article")].filter((a) => !(a.hidden = !!from && a.dataset.pane !== from));
 if (from) mine.slice(0, 3).forEach((a) => a.classList.add("hot"));
-if (by) document.querySelector("#from b").textContent = from ? `${by}, from this pane` : by;
 document.querySelector("#from span").textContent = `${mine.length} page${mine.length === 1 ? "" : "s"}`;
-document.getElementById("from").hidden = !(from || by);
-document.querySelector("#from button").onclick = () => location.replace(archived ? "?archived" : "./"); // so a reload keeps every page
-for (const b of document.querySelectorAll(".who")) b.onclick = () => { params.set("by", who(b)); location.replace(`?${params}`); };
+document.getElementById("from").hidden = !from;
+document.querySelector("#from button").onclick = () => location.replace("./"); // so a reload keeps every pane's
+// The app's search, or a tap on an agent's chip, which searches for it (in a tab of its own, a second tap clears it).
+let q = "";
+const narrow = (to) => { q = to.trim().toLowerCase(); const words = q.split(/\s+/);
+  for (const a of mine) a.hidden = !words.every((w) => a.dataset.q.includes(w));
+  document.getElementById("none").hidden = !q || mine.some((a) => !a.hidden); count(); };
+for (const b of document.querySelectorAll(".who")) b.onclick = () => framed ? parent.postMessage({ q: b.textContent.trim() }, location.origin) : narrow(q ? "" : b.textContent);
 // Live: while it is seen, the gallery asks whether its listing changed (a folder came, went or
 // changed, a thumbnail landed) and reloads to show it, unless cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
 // One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.
@@ -194,9 +198,7 @@ show(saved || location.hash.slice(1) || "grid"); // big thumbnails first; List i
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) location.reload();
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
-  if (typeof e.data?.q === "string") { const words = e.data.q.toLowerCase().split(/\s+/); // the app's search
-    for (const a of mine) a.hidden = !words.every((w) => a.dataset.q.includes(w));
-    document.getElementById("none").hidden = !e.data.q || mine.some((a) => !a.hidden); count(); }
+  if (typeof e.data?.q === "string") narrow(e.data.q);
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });
 // Inside the app, the pane that made a page opens there, not as a second app in this frame,

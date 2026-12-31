@@ -3561,9 +3561,9 @@ if _scratch_dir:
                                     listed=listed, seen="LISTING_TAG")
                 seen = str(hash(page))
                 drawn = (f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)), seen)
-                kept = {"drawn": drawn, "found": scratch.searched(listed)}
-                _gallery.update(key=key, panes={i["pane"] for i in listed}, **kept)
-                scratch.save(_saved, {_scratch_dir: {**kept, "uid": tmux.server_uid()}})
+                _gallery.update(key=key, panes={i["pane"] for i in listed}, drawn=drawn,
+                                found=scratch.searched(listed))
+                scratch.save(_saved, {_scratch_dir: {"drawn": drawn, "uid": tmux.server_uid()}})
         except Exception:  # served all the same: the next check draws it
             logger.warning("drawing the scratch gallery failed", exc_info=True)
 

@@ -994,8 +994,7 @@ def _words(i: dict) -> str:
 
 def searched(listed: list[dict], under: str = "") -> list[dict]:
     """Each page as the app links it, `under` its shelf, with the words its search looks in."""
-    return [{**_link(i, i["updated"]), "href": under + i["href"],
-             "words": _words(i)}
+    return [{**_link(i, i["updated"]), "href": under + i["href"], "words": _words(i)}
             for i in listed]
 
 

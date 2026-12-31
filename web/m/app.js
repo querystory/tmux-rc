@@ -352,7 +352,6 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   sessions: () => [...new Set(panes.filter((p) => !onPeer(p)).map((p) => p.session).filter(Boolean))], // a sign-in is this machine's
   paneAlive: (id) => panes.some((p) => p.pane_id === id), openPane: (id) => { $("settings").close(); openLaunched(id); }, // a phone's Settings sheet would cover the pane
   // A phone's list says its search and states on the filter button and at the list's foot: those chips are wide only.
-  query: () => WIDE.matches ? $("search").value.trim() : "", clearQuery: () => $("clear-search").click(),
   // The wide list's state filters and, in both layouts, the agents, each a chip that clears it
   // (focus to the filter button), as [kind, key, label].
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t])],
@@ -546,29 +545,30 @@ function updateRow(button, pane) {
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
-  setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
+  setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), needing: () => panes.filter((p) => needsYou(p)).length, sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
 const idleOpt = renderSidebar.group("Fleet graph: idle panes within", Object.fromEntries(IDLE_PICKS.map((v) => [v, v === "All" ? "All idle panes" : `${v.slice(0, -1)} day${v === "1d" ? "" : "s"}`])), (v) => { idleWithin(v); render(); });
 function emptyMessage(query) {
   if (!loaded) return "Loading sessions...";
   if (!booted) return "Reading terminal sessions...";
-  const accts = accounts.on(), q = $("search").value.trim(), verb = filter.map((f) => STATE_VERB[f]).join(" or ");
-  if (!filter.length && !accts.length && !q) return tmuxRunning ? "No tmux panes are open." : NO_TMUX;
-  const what = `${accts.length ? `${accts.join(" or ")} ` : ""}panes`;
-  return q ? `No ${what}${verb ? ` that ${verb}` : ""}, pull requests or scratch pages match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
+  if (query) return `No panes, pull requests or scratch pages match "${query}".`;
+  const accts = accounts.on(), verb = filter.map((f) => STATE_VERB[f]).join(" or ");
+  if (!filter.length && !accts.length) return tmuxRunning ? "No tmux panes are open." : NO_TMUX;
+  return `No ${accts.length ? `${accts.join(" or ")} ` : ""}panes${verb ? ` ${verb}` : ""}.`;
 }
 function renderList() {
   showMoves.forget(0); // the reader's own search or sort, unless a live paint is what called
   show("clear-search", !!$("search").value);
-  $("app").classList.toggle("searching", !!$("search").value.trim()); // style.css hides the cards above the list
   accounts.paintFilter(); // the pill names the search
-  const query = $("search").value.trim().toLowerCase();
+  const query = searchFor();
+  $("app").classList.toggle("searching", !!query); // style.css hides the cards above the list
   const mine = panes.filter((p) => accounts.matches(p) && ofAgent(p)); // the account and agent filters, else every pane
   // Panes that need you show whatever the account filter says (marked as outside it), unless
-  // the state filter leaves Needs you out or the setting is off. A search lists only what it finds.
+  // the state filter leaves Needs you out or the setting is off. A
+  // search is no filter: it looks through every pane, past them all, and lists only what it finds.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin && !query ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
-  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter) && matchesSearch(p, query));
+  const subset = panes.filter((p) => query ? matchesSearch(p, query) : outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -578,22 +578,22 @@ function renderList() {
   // One composer per pane, in either layout: an open pane takes over its sidebar Reply draft.
   const inline = renderSidebar.drafts.get(active);
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
-  renderSidebar.answers.prune(subset);
-  if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset); } // a folded sidebar's class would hide the chips
+  renderSidebar.answers.prune(query ? panes : subset); // a Reply a search hides comes back with it
+  if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
   const looking = renderFound(query);
   show("empty", !subset.length && !$("found").firstChild);
   text($("empty"), looking ? "Looking through pull requests and scratch pages…" : emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
   const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
-  const scopedOn = !hidden && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
+  const scopedOn = !hidden && !query && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
   show("empty-needs", hidden > 0 || scopedOn);
   // A search nothing open matches may be work from an earlier session: Chat can look.
-  show("empty-history", !subset.length && !!$("search").value.trim() && !$("chat").hidden);
+  show("empty-history", !subset.length && !!query && !$("chat").hidden);
   $("empty-needs").dataset.all = scopedOn ? "filters" : "needs";
   // "On other accounts" only when that is what hides every one of them.
   text($("empty-needs"), scopedOn ? `${scoped} ${[...scope.tools, ...accts].map((a) => `${a} `).join("or ")}pane${scoped === 1 ? "" : "s"} of ${panes.length} · Show all`
-    : `${hidden} pane${hidden === 1 ? "" : "s"} ${needing.some(accounts.matches) || !accts.length ? "outside the filter" : "on other accounts"} need${hidden === 1 ? "s" : ""} you · Show`);
+    : `${hidden} pane${hidden === 1 ? "" : "s"} ${query ? "" : needing.some(accounts.matches) || !accts.length ? "outside the filter " : "on other accounts "}need${hidden === 1 ? "s" : ""} you · Show`);
   text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length + !!nudged || "");
   // The Ready PRs that have waited (merge_nudge.py): one Needs-you item for them all, to the PR view.
   show("nudge", !!nudged && (!filter.length || filter.includes("attention")));
@@ -618,8 +618,8 @@ function renderList() {
   $("stale").setAttribute("aria-pressed", String(page === "stale"));
   $("side-by-side").setAttribute("aria-pressed", String(page === "compare"));
   // The filter button counts each filter on, and its tooltip names them.
-  const on = [filter.map((f) => SHOW[f]).join(", "), scope.tools.join(", "), accounts.on().join(", "), scope.session, $("search").value.trim() && `"${$("search").value.trim()}"`].filter(Boolean);
-  const n = filter.length + scope.tools.length + accounts.on().length + !!scope.session + !!query;
+  const on = [filter.map((f) => SHOW[f]).join(", "), scope.tools.join(", "), accounts.on().join(", "), scope.session].filter(Boolean);
+  const n = filter.length + scope.tools.length + accounts.on().length + !!scope.session;
   // Named for screen readers too: in the rail the chips that say it are hidden.
   Object.assign(renderSidebar.picker.firstChild, { title: on.join(" · ") || "No filters", ariaLabel: on.length ? `Filter panes: ${on.join(" · ")}` : "Filter panes" }).dataset.n = n || "";
   renderSidebar.clearAll.disabled = !n;
@@ -660,8 +660,8 @@ $("found").onclick = (e) => {
 // it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
 // pinned, and one that starts asking becomes a card in its place there. Only a list that is about
 // who needs you (their tab, a shared link's) has no such group.
-function renderPhoneList(subset) {
-  const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
+function renderPhoneList(subset, query) {
+  const pinned = shared || String(filter) === "attention" && !query ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
   subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
@@ -714,9 +714,7 @@ const renderLanding = steady(() => {
       : `${NO_TMUX} Start a session to bring it back.`);
   renderAtlas($("session-atlas"), panes.filter(accounts.matches), navigate, LOGOS, term => {
     $("search").value = term;
-    filter = [];
-    renderList();
-    navigate();
+    searched();
     $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
   }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
@@ -970,11 +968,8 @@ const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/sc
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
 let scratchView = stored("tmuxrc-scratch-view", "grid");
-// The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
-scratchFrame.addEventListener("load", tellScratch);
-// The app's search, which narrows the gallery: only it is told, on its hello and on each change.
-const narrowScratch = () => scratchFrame.contentWindow?.postMessage({ q: searchFor() }, "*");
+// The gallery alone hears the search, which narrows it. The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f, i) => f?.contentWindow?.postMessage({ tellsUpdates: true, q: i ? null : searchFor(), view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
@@ -993,7 +988,8 @@ addEventListener("message", (e) => {
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
-  if (e.data?.hello) { tellScratch(); narrowScratch(); }
+  if (e.data?.hello) tellScratch();
+  if (typeof e.data?.q === "string") { $("search").value = e.data.q; stayPut(); } // an agent's chip: search for it here
   if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
   if (href) viewScratch(href, title);
   if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
@@ -1015,7 +1011,7 @@ let scratchFrom = null;
 function scratchPage() {
   const src = scratchFrom ? `/scratch/?pane=${encodeURIComponent(scratchFrom)}` : "/scratch/";
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
-  narrowScratch();
+  tellScratch();
   return cardView("Scratch", scratchFrame);
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP
@@ -2737,7 +2733,7 @@ const openUsage = () => {
 $("usage").onclick = openUsage;
 $("usage").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openUsage(); } };
 // Needs you is a one-of filter; Sessions leaves it for the list, keeping any the menu set.
-$("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
+$("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { if (button.dataset.filter === "attention") $("search").value = ""; filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
 // paintTheme is index.html's boot script's, which paints the stored theme before this loads.
 function setTheme(theme) {
   store("tmuxrc-theme", theme); paintTheme(theme);
@@ -3248,14 +3244,9 @@ function placeChrome() {
   renderSidebar.picker.lastChild.append(accounts.filter, idleOpt, ...renderSidebar.views);
   placePill();
 }
-// The active filters' chips: under search (a phone's list hides them there: its filter button
-// and the list's foot say it), and on a phone's dashboard (no search there) under its header,
-// so a filter is never on without saying so. There the filter button moves into the header
-// too, beside New window: the dashboard's filter row folds behind it (style.css). A card's own
-// view follows the same filters, and on a phone its head is the bar: the button and the chips go
-// in it, which a view's rebuild keeps (atlas.js renderHeatView), so neither loses focus.
-// Plan usage follows none of them: it charts its own pick of accounts (usage-view.js), so its
-// head holds that pick's button instead, the one funnel there, and wide it sits by the range.
+// The filter button sits by the search and the active filters' chips under it (a phone's list hides
+// them: the button's count and the list's foot say it). Plan usage charts its own pick of accounts
+// (usage-view.js), whose button stands in for the filter's on a phone.
 function placePill() {
   const phone = !WIDE.matches, picker = renderSidebar.picker, find = $("find"), own = usageView._filter ||= usageView.querySelector(".uv-filter");
   if (page !== "usage") own?.remove(); // held by the view, whose own accounts it picks

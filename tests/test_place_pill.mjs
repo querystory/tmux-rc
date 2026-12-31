@@ -27,10 +27,10 @@ function place(page, { own = null, wide = false } = {}) { // own: Plan usage's a
   return { bar: view.kids[0], ...nodes };
 }
 
-test("the dashboard and a card's page put the filter by the search and its chips under the bar", () => {
-  for (const page of [null, "heat", "graph"]) {
+test("the filter sits by the search, its chips under that bar, but on the pages it does not narrow", () => {
+  for (const [page, narrows] of [[null, true], ["heat", true], ["graph", true], ["scratch", false]]) {
     const { header, find, picker, pill } = place(page);
-    assert.deepEqual([picker.parentElement, picker.hidden, pill.previousElementSibling], [find, false, header]);
+    assert.deepEqual([picker.parentElement, picker.hidden, pill.previousElementSibling], [find, !narrows, narrows ? header : find], page);
   }
 });
 
@@ -39,9 +39,4 @@ test("Plan usage's own account picker takes the filter's place, and stays in the
   assert.deepEqual([own.parentElement, picker.hidden], [find, true]);
   const wide = place("usage", { own, wide: true });
   assert.deepEqual([own.parentElement, wide.picker.hidden], [wide.bar, false]);
-});
-
-test("a page no filter narrows has no filter, and its chips stay out of the way", () => {
-  const { find, picker, pill } = place("scratch");
-  assert.deepEqual([picker.hidden, pill.previousElementSibling], [true, find]);
 });
