@@ -662,9 +662,6 @@ def _ground_visible_fields(
             for key in state_fields:
                 if key in retry:
                     result[key] = retry[key]
-        else:
-            result["activity"] = "unknown"
-            result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
         unsupported = set()
         if result.get("question") and not _supported_question(
                 result["question"], text, result.get("tool")):
@@ -672,15 +669,16 @@ def _ground_visible_fields(
         if result.get("rewind") and not _supported_rewind(
                 result["rewind"], visible, result.get("tool")):
             unsupported.add("rewind")
-        # Each unsupported action goes alone and the re-read's activity stands, unless that
-        # names none or waits on the user with no supported question, rewind or offer left:
-        # then read again.
+        # Each unsupported action goes alone and the re-read's activity stands. The screen is
+        # read again when the re-read failed or names no activity (unless all it asks is
+        # supported), or lost an action and waits on the user with nothing supported left.
         activity = result.get("activity")
         user_wait = activity == "waiting" and result.get("waiting_on") != "external"
         asks = ((result.get("question") and "question" not in unsupported)
                 or (result.get("rewind") and "rewind" not in unsupported)
                 or screen_offers(result.get("offers"), text))
-        reread = unsupported and (activity in (None, "unknown") or (user_wait and not asks))
+        reread = ((unsupported or not asks) if activity in (None, "unknown")
+                  else unsupported and user_wait and not asks)
         for key in set(state_fields) | unsupported if reread else unsupported:
             result.pop(key, None)
         if reread:
@@ -1431,17 +1429,18 @@ def classify(  # noqa: PLR0913
         result.update(tool="shell", activity="idle")
         result.pop("question", None)
         result.pop("rewind", None)
-    # The mode is Claude Code's status line, read as it is for the model's context, in the
-    # words the screen shows: the model's own "mode" picks from a list with no auto mode.
-    # Only on a Claude card, since another agent's last rows may quote that line.
-    result.pop("mode", None)
-    if result.get("tool") == "claude" and (mode := claude_mode(visible)):
-        result["mode"] = mode
     _fold_sends(result)
     # Before grounding, since a misquoted ask would otherwise send the re-read a viewport
     # cut above the quota notice (the re-read's own ask is dropped inside it).
     _unblocked_ask(result)
     _ground_visible_fields(result, text, pane, llm_fn, prompt, process_tool)
+    # The mode is Claude Code's status line, read as it is for the model's context, in the
+    # words the screen shows: the model's own "mode" picks from a list with no auto mode.
+    # Only on a Claude card (the re-read may be what names the tool), since another agent's
+    # last rows may quote that line.
+    result.pop("mode", None)
+    if result.get("tool") == "claude" and (mode := claude_mode(visible)):
+        result["mode"] = mode
     # OpenCode answer bullets and omp Ask radios are not tasks. Match genuine visible
     # checkbox rows after a bounded re-read, whose replacement fields need grounding too.
     if result.get("tool") in ("opencode", "omp") and "tasks" in result:

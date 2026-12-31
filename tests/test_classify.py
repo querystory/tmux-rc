@@ -1090,6 +1090,24 @@ def test_claude_title_above_status_bar_is_preserved():
     assert result["session"] == "Fix login redirects"
 
 
+def test_question_retry_naming_no_activity_or_ask_is_a_failed_read():
+    replies = iter([{"tool": "omp", "activity": "waiting", "question": {"prompt": "Old ask?"}},
+                    {"tool": "omp", "subagents": []}])
+    result = classify(_pane("omp"), "Old ask?\n\x1e[visible screen]\x1f\n ⠙ 3m > ◒ GPT-5.5",
+                      lambda _prompt, _text: next(replies))
+    assert (result["activity"], result["parse_ok"]) == ("unknown", False)
+
+
+@pytest.mark.parametrize(("first", "tool", "mode"), [
+    ("unknown", "claude", "plan mode"), ("claude", "codex", None)])
+def test_mode_follows_the_tool_the_retry_names(first, tool, mode):
+    replies = iter([{"tool": first, "question": {"prompt": "Old ask?"}},
+                    {"tool": tool, "activity": "running"}])
+    result = classify(_pane("bash"), "Old ask?\n\x1e[visible screen]\x1f\n  ⏸ plan mode on\n› ",
+                      lambda _prompt, _text: next(replies))
+    assert result.get("mode") == mode
+
+
 def test_stale_question_is_reread_from_visible_screen_only():
     read, calls = _reads(
         {"tool": "codex", "activity": "waiting", "question": {"prompt": "Update now?"}},
