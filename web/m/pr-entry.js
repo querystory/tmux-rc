@@ -8,6 +8,7 @@ const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "w
 const FILES = 8; // listed at once, the rest a tap away
 const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
 const ASK_MAX = 64; // links in one ask: GET /api/prs refuses more
+const ASK_MS = 30000, LATE_MS = 8000; // an ask's wait: a loaded machine answers past the usual 8s, and the tunnel cuts at 60s
 
 export const span = (s) => s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min` : s < 172800 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
 const lines = ([added, removed]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${removed}</b>`;
@@ -195,26 +196,33 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   function at(link) {
     const key = link.toLowerCase(), had = known.get(key);
     if (!(had?.until > Date.now()) && !document.hidden) {
-      known.set(key, { ...had, until: Date.now() + KEPT_MS });
       if (!asking || asking.length >= ASK_MAX) setTimeout(ask, 0, asking = []);
       asking.push(key);
+      known.set(key, { ...had, until: Date.now() + KEPT_MS, by: asking }); // an older ask's answer, as from before a merge, is dropped
     }
     return had?.p;
   }
   async function ask(links) {
     if (links === asking) asking = null;
-    const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`).catch(() => null);
+    // Past the usual wait, a PR nothing is known of yet shows its clone's lines until the answer comes.
+    const late = setTimeout(() => { for (const key of links) { const had = known.get(key); if (had?.by === links && had.p === undefined) had.p = null; } repaint(); }, LATE_MS);
+    const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`, {}, ASK_MS).catch(() => null);
+    clearTimeout(late);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
+    const failed = !data || !!data.failed, done = data?.complete && !failed, due = new Set(); // a read that failed counts as one, whole or not
     for (const key of links) {
-      const p = found.get(key), full = p && Object.keys(p.size).length ? p : null;
-      known.set(key, { p: full || (data?.complete ? null : known.get(key).p ?? (data ? undefined : null)), until: Date.now() + (!data || data.complete ? KEPT_MS : FIRST_MS) });
+      const p = found.get(key), full = p && Object.keys(p.size).length ? p : null, had = known.get(key);
+      if (had.by !== links) continue;
+      const wait = !done && !(had.failed && failed) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
+      due.add(wait);
+      known.set(key, { p: full || (data?.complete ? null : had.p !== undefined ? had.p : failed ? null : undefined), until: Date.now() + wait, failed });
     }
     repaint();
-    if (data && !data.complete) setTimeout(repaint, FIRST_MS);
+    if (!done) for (const ms of due) setTimeout(repaint, ms); // to ask again when each is due
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
-  const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
+  const forget = () => { for (const had of known.values()) Object.assign(had, { until: 0, by: null }); repaint(); }; // and drop what was asked before
   // The entry to draw for a PR row: the export's, else plainPr's from `change` (none: null); once the
   // pane says it merged or closed, only its row. Its links go to `link.open` where it has one (askPrs).
   const entry = (link, change, diffs) => {
