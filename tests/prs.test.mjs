@@ -32,6 +32,7 @@ test("the line shows only what there is to weigh", () => {
   const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "mixed"]].map(([name, word]) => ({ name, word }));
   assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
   assert.deepEqual(chips({ impact: null, flags: [] }), []);
+  assert.deepEqual(chips({ impact: null, flags: [], approved: { ana: false, bo: true, cy: null } }), ["Approved by ana", "bo approved an earlier version", "cy approved, version unchecked"]);
 });
 
 test("a diff is text, and says what it leaves out", () => {
@@ -144,7 +145,7 @@ test("what is outstanding before a merge: open threads, the latest findings by l
   assert.equal(outstanding({ ...clean, ci: "passed" }).at(-1)[1], "CI passed");
   assert.deepEqual(issues({ ...clean, state: "fix", why: "a CI check failed", ci: "failed" }), ["A CI check failed"]); // its why, said once
   assert.deepEqual(issues({ ...clean, state: "wait", why: "CI is still running", ci: "running" }), ["CI is still running"]);
-  assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here (no clone)"]);
+  assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here"]);
   assert.deepEqual(issues({ ...pr, state: "fix", why: "conflicts with main" }, { fix: "Needs a fix" }).slice(0, 2), ["Needs a fix: conflicts with main", "4 unresolved threads"]);
   assert.deepEqual(issues({ ...clean, state: "fix", why: "4 unresolved threads", threads: 4, changes: ["ana"], review: { qs: { behind: 0, fix: true, findings: [] }, copilot: null } }),
     ["4 unresolved threads", "Changes requested by ana", "qs-review's latest round isn't clean on the latest commit"]); // a blocker the why leaves out, and a round that can't be read

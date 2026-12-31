@@ -63,6 +63,11 @@ IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware prox
 DROP = {"host", "origin", "referer", "content-length", "connection", "keep-alive",
         "transfer-encoding", "upgrade", "accept-encoding", "content-encoding",
         "authorization", "proxy-authorization", "cookie", "x-tunnel-secret"}
+# What of a peer's reply the hub repeats. It goes out from the hub's own origin, which can type
+# into every terminal, so a peer supplies data and never a page, a cookie or a redirect.
+REPLY = {"content-type", "content-disposition"}
+DATA = {"application/json", "application/gzip", "text/plain",
+        "image/png", "image/jpeg", "image/gif", "image/webp"}
 
 
 @dataclass
@@ -222,11 +227,13 @@ class Fleet:
 
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
                       body: bytes | None) -> Response:
+        if {".", ".."} & set(path.split("/")):  # httpx would resolve them, out of /api/
+            return PlainTextResponse("Bad path", status_code=400)
         headers = [(k, v) for k, v in request.headers.items()
                    if k not in DROP and not k.startswith("sec-fetch-")]
         try:
             headers += (await peer_auth.headers_for(peer)).items()
-            req = self.client.build_request(request.method, peer.url + path, params=query,
+            req = self.client.build_request(request.method, peer.url + quote(path), params=query,
                                             headers=headers,
                                             content=request.stream() if body is None else body)
             r = await self.client.send(req, stream=True)
@@ -237,8 +244,12 @@ class Fleet:
         if why := refusal(peer, r):
             await r.aclose()
             return PlainTextResponse(f"Machine {peer.name}: {why}", status_code=502)
-        keep = {k: v for k, v in r.headers.items() if k not in DROP}
-        if not r.headers.get("content-type", "").startswith("application/json"):
+        keep = {k: v for k, v in r.headers.items() if k in REPLY}
+        kind = keep.get("content-type", "").partition(";")[0].strip().lower()
+        if kind not in DATA:
+            keep["content-type"] = "application/octet-stream"
+        keep["x-content-type-options"] = "nosniff"
+        if kind != "application/json":
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
                                      background=BackgroundTask(r.aclose))
         try:
@@ -280,7 +291,7 @@ class PeerProxy:
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
         # Only a pane id: "lab:0.0" is still the hub's own session lab, window 0, pane 0.
         if path.startswith("/api/panes/") and (hit := fleet.route(pane)) and hit[1].startswith("%"):
-            path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
+            path = f"/api/panes/{hit[1]}{slash}{rest}"
             named[hit[0].name] = hit[0]
         # Any other pane path is a local tmux address (%id or session:window.pane, as
         # tmux.find_pane takes); Scratch is per machine too.

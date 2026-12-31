@@ -131,13 +131,18 @@ def page(world, gh, monkeypatch):  # noqa: F811 - the fixture
     ({"reviewDecision": "APPROVED", "reviews": [said("", {**SAM, "login": "ana"}, "APPROVED")]},
      "ready", "approved by ana"),
     ({"headRefOid": "f" * 40}, "wait", "just pushed to"),
+    ({"headRefOid": "f" * 40, "reviewDecision": "APPROVED", "reviews": [
+        said("", {**SAM, "login": "ana"}, "APPROVED")]}, "wait", "just pushed to"),
     ({"ci": "PENDING", "reviews": [said("", {**SAM, "login": "ana"}, at="2020-01-01T00:00:00Z")]},
      "wait", "CI is still running")])
 def test_the_page_works_with_gh_alone(page, over, state, why):
     page.gh.prs[1].update(over)
+    page.board.clones.stale = dict  # its remote reached
     card = page.look()[1]
     assert (card["title"], card["state"]) == ("Bed 1", state) and why in card["why"]
     assert card["pushed"] is ("headRefOid" in over)  # then no merge is offered
+    if over.get("reviewDecision") == "APPROVED":  # nor is it said which commit was approved
+        assert card["approved"] == {"ana": None if card["pushed"] else False}
     answer = page.client.get("/api/prs").json()
     assert answer["failed"] == "" and answer["read_at"] == page.gh.now
 
