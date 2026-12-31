@@ -275,6 +275,7 @@ def install() -> None:
     if hasattr(server, "explain"):  # no model is asked, so none needs setting up
         server.explain.build = lambda _f: demo.EXPLAIN
         os.environ.pop("TMUXRC_NO_LLM", None)
+    tmux.find_pane = lambda _target: None  # no tmux to ask which agent is in front: the session's
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),

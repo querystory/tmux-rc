@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from openbus import accounts, agent_history, pr_titles, report, server, stale, transcript
+from openbus import accounts, agent_history, expunge, pr_titles, report, server, stale, transcript
 from openbus.expunge import Session
 from openbus.watcher import Watcher
 
@@ -35,6 +35,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "the-daemons-own"))
     monkeypatch.setattr(agent_history, "binary", lambda: None)
+    monkeypatch.setattr(server.tmux, "find_pane", lambda _: None)  # never the live server's
     stale._judged.cache_clear()
     monkeypatch.setattr(report, "_merged", {})
     monkeypatch.setattr(stale, "_expunged", set())
@@ -201,6 +202,39 @@ def test_codex_turns_are_read_as_claudes_are(tmp_path):
     path.write_text("".join(json.dumps({"type": "event_msg", "payload": p}) + "\n" for p in said))
     assert transcript.turns(path, 5, reader=True) == [
         ("user", "Plan the beds."), ("assistant", "Planned."), ("user", "Thanks.")]
+    agy(path)
+    assert transcript.turns(path, 5, reader=True) == [
+        ("user", "Plan the beds."),
+        ("assistant", ('> run_command cat <<EOF\n\n> run_command "ls\n\n'
+                       '> run_command "\\ud800"\n\nPlanned.')),
+        ("user", "Use larch.")]
+
+
+def agy(path):
+    """An agy transcript: its command lines are JSON strings inside the JSON, one cut short."""
+    def typed(text):
+        return {"type": "USER_INPUT", "source": "USER_EXPLICIT",
+                "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<METADATA>"}
+    run = lambda line: {"name": "run_command", "args": {"CommandLine": line}}  # noqa: E731
+    said = [typed("Plan the beds."), {"type": "SYSTEM_MESSAGE", "content": "Context."},
+            {"type": "PLANNER_RESPONSE",
+             "tool_calls": [run(json.dumps("cat <<EOF\nbeds\nEOF")), run('"ls'), run('"\\ud800"')]},
+            {"type": "GENERIC", "content": "north.md"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": 5, "content": "Planned."},
+            typed("Use larch.")]
+    path.write_text("".join(json.dumps(e) + "\n" for e in said))
+
+
+def test_an_agy_report_counts_its_messages_from_the_transcript(world):
+    agy(world.path)
+    entry(world.root, f"antigravity/{SID}.md", session_id=SID, messages=[("typed", "Plan.")])
+    world.session = replace(world.session, harness="antigravity",
+                            index=world.root / "index/antigravity")
+    with world.path.open("a") as f:  # asks for nothing; then a line cut short by a crash
+        f.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "/compact"})
+                + '\n{"type": "USER_INPUT", "con\n')
+    assert report.build(world.session, [world.path], [])["stepped_in"] == 1  # the index lags
+    assert report.build(world.session, [world.path.with_name("gone")], [])["stepped_in"] is None
 
 
 def test_many_prs_are_read_fifty_a_request_and_a_gap_is_left_out(monkeypatch):
@@ -254,8 +288,8 @@ def test_one_pr_spelled_two_ways_is_one(world):
     assert len(world.build([{"repo": REPO, "number": 1}])["prs"]) == 1
 
 
-def test_a_codex_sessions_report_lists_the_pr_its_pane_worked_on(world, monkeypatch):
-    w, pane = Watcher(None, use_llm=False), SimpleNamespace(id="%5")
+def test_a_codex_or_agy_sessions_report_lists_the_pr_its_pane_worked_on(world, monkeypatch):
+    w, pane = Watcher(None, use_llm=False), SimpleNamespace(id="%5", current_command="codex")
     world.session = replace(world.session, harness="codex", index=world.root / "index/codex")
     world.github = {4: pr(4, "OPEN")}
     monkeypatch.setattr(transcript, "claude_session", lambda pane: None)
@@ -265,12 +299,20 @@ def test_a_codex_sessions_report_lists_the_pr_its_pane_worked_on(world, monkeypa
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     w._accumulate_prs("%5", [{"repo": REPO, "number": 4}], pane, "the thread's screen")
     assert [p["number"] for p in server.session_report("%5", "1")["prs"]] == [4]
+    agy = replace(world.session, harness="antigravity", session_id=SID[::-1])
+    monkeypatch.setattr(transcript, "codex_session", lambda pane, text: None)
+    monkeypatch.setattr(expunge, "identify", lambda *_, **__: agy)  # its presence lock
+    pane.current_command, pane.pid, pane.title, world.session = "agy", "1", "", agy
+    world.github = {5: pr(5, "OPEN")}
+    w._accumulate_prs("%5", [{"repo": REPO, "number": 5}], pane, "")
+    assert [p["number"] for p in server.session_report("%5", "1")["prs"]] == [5]
 
 
 def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
     pane = SimpleNamespace(id="%5")
     own = [world.path]
     monkeypatch.setattr(server, "_pane_session", lambda *_: (pane, world.session, (own, [])))
+    monkeypatch.setattr(server, "_host_tool", lambda _: None)
     monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
         session_prs=lambda pane_id, sid: [{"number": 1, "session": sid}, {"number": 2}]),
         raising=False)
@@ -283,7 +325,26 @@ def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
         os.utime(path, (at, at))
     own[:] = [new, old]
     assert server.session_report("%5", "1")["files"] == [new]
+    agy = world.path.with_name("brain") / SID  # agy's: in its conversation's folder
+    log = agy / ".system_generated/logs/transcript.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("{}")
+    own[:] = [agy, agy.with_suffix(".db")]
+    world.session = replace(world.session, harness="antigravity")
+    assert server.session_report("%5", "1")["files"] == [log]
+    log.unlink()
+    log.symlink_to(world.path)  # out of its folder: another conversation's
+    with pytest.raises(HTTPException, match="transcript is gone"):
+        server.session_report("%5", "1")
     own.clear()
     with pytest.raises(HTTPException, match="transcript is gone"):
+        server.session_report("%5", "1")
+    monkeypatch.setattr(server.tmux, "find_pane", lambda _: pane)
+    monkeypatch.setattr(server, "_host_tool", lambda _: "codex")  # run by the agy found
+    with pytest.raises(HTTPException, match="Codex runs inside another agent here"):
+        server.session_report("%5", "1")
+    monkeypatch.setattr(server, "_pane_session", lambda *_: pytest.fail("looked for a session"))
+    monkeypatch.setattr(server, "_host_tool", lambda _: "opencode")  # whatever it runs
+    with pytest.raises(HTTPException, match="can't read OpenCode sessions yet"):
         server.session_report("%5", "1")
 
