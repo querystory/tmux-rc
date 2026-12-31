@@ -141,7 +141,10 @@ test("what is outstanding before a merge: open threads, the latest findings by l
   assert.equal(outstanding(pr).at(-2)[1], "Copilot reviewed, but hasn't seen the latest commit");
   const clean = { state: "ready", why: "reviewed and clean", threads: 0, review: { qs: { behind: 0, fix: false, findings: [] }, copilot: null } };
   assert.deepEqual(issues(clean), []);
-  assert.deepEqual(outstanding(clean).map(([, said]) => said), ["ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
+  assert.deepEqual(outstanding(clean).map(([, said]) => said), ["No approval recorded", "ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
+  assert.deepEqual(outstanding({ ...clean, why: "approved by mara, ana", approved: { mara: false, ana: true } }).slice(0, 2).map(([, said]) => said), ["Approved by mara · ana approved an earlier version", "No unresolved threads"]); // who approved which version, said once
+  assert.equal(outstanding({ ...clean, approved: { mara: false, ana: true, bo: false, cy: null } })[0][1], "Approved by mara, bo · ana approved an earlier version · cy approved, version unchecked");
+  assert.deepEqual(issues({ ...clean, state: "call", why: "bo approved, version unchecked", approved: { bo: null } }), ["bo approved, version unchecked"]); // said once, and still outstanding
   assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here"]);
   assert.deepEqual(issues({ ...pr, state: "fix", why: "conflicts with main" }, { fix: "Needs a fix" }).slice(0, 2), ["Needs a fix: conflicts with main", "4 unresolved threads"]);
   assert.deepEqual(issues({ ...clean, state: "fix", why: "4 unresolved threads", threads: 4, changes: ["ana"], review: { qs: { behind: 0, fix: true, findings: [] }, copilot: null } }),
