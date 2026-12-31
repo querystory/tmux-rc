@@ -92,35 +92,24 @@ agent instructions.
 ### One instruction file for every agent
 
 Each agent CLI reads its own global instructions file, so the snippet would otherwise be
-pasted, and kept in sync, for every tool. Keep it in one file instead and point every tool
-at it: tools that read a plain markdown file get a symlink, and Claude Code, which reads
-`CLAUDE.md` rather than `AGENTS.md` but supports `@path` imports, gets one import line.
-`ln -s` refuses to overwrite, so if a tool already has a global file, move its contents
-into the shared one first.
+pasted, and kept in sync, for every tool. `make link-instructions` keeps it in one file,
+`~/.config/agents/AGENTS.md` (created if missing), and points these CLIs, when installed, at
+it: Codex, opencode, omp, Freehand, Gemini CLI and agy get a symlink, and Claude Code, which
+reads `CLAUDE.md`, gets one `@~/.config/agents/AGENTS.md` import line appended. It never
+replaces a file that is already there: it names it, and you move its contents into the
+shared file, delete it and rerun. opencode reads `~/.claude/CLAUDE.md` while it has no
+`AGENTS.md` of its own (unless an `OPENCODE_DISABLE_CLAUDE_CODE` switch is on), so its link
+waits until that file holds only the import line. `make doctor` lists what is not linked yet.
 
-    mkdir -p ~/.config/agents "${CODEX_HOME:-$HOME/.codex}" ~/.config/opencode ~/.omp/agent \
-      "${FREEHAND_HOME:-$HOME/.freehand}" ~/.gemini ~/.claude
-    $EDITOR ~/.config/agents/AGENTS.md            # paste the snippet
-    ln -s ~/.config/agents/AGENTS.md "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
-    ln -s ~/.config/agents/AGENTS.md ~/.config/opencode/AGENTS.md
-    ln -s ~/.config/agents/AGENTS.md ~/.omp/agent/AGENTS.md
-    ln -s ~/.config/agents/AGENTS.md "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"
-    ln -s ~/.config/agents/AGENTS.md ~/.gemini/GEMINI.md
-    echo '@~/.config/agents/AGENTS.md' >> ~/.claude/CLAUDE.md
-
-| Tool | Global file it reads | Check |
-| --- | --- | --- |
-| Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex`) | `readlink -f ~/.codex/AGENTS.md` |
-| opencode | `~/.config/opencode/AGENTS.md` | `readlink -f ~/.config/opencode/AGENTS.md` |
-| omp | `~/.omp/agent/AGENTS.md` (a named profile: `~/.omp/profiles/<name>/agent/`) | `readlink -f ~/.omp/agent/AGENTS.md` |
-| Freehand | `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand`) | `readlink -f ~/.freehand/AGENTS.md` |
-| Gemini CLI | `~/.gemini/GEMINI.md` (the name follows the `context.fileName` setting) | `readlink -f ~/.gemini/GEMINI.md` |
-| Claude Code | `~/.claude/CLAUDE.md`, plus what it imports | `/memory` in a session lists the imported file |
-
-These paths come from each tool's source as installed here (Codex 0.162, opencode 1.18,
-omp 18.4, Gemini CLI 0.63) and Claude Code's memory documentation for `@~/` imports; none
-was exercised end to end. opencode also falls back to `~/.claude/CLAUDE.md` when it has no
-global `AGENTS.md`, which the symlink makes moot.
+Gemini CLI saves what you ask it to remember into `~/.gemini/GEMINI.md` (agy's `/learn`
+writes to a rule file too), so the shared file is linked beside it as `~/.gemini/AGENTS.md`,
+which agy reads as is: linked as `GEMINI.md`, those memories would land in every agent's
+rules. Gemini CLI reads it once `context.fileName` in `~/.gemini/settings.json` is
+`["GEMINI.md", "AGENTS.md"]`; the command sets that when it is unset or empty. Since memories go
+to the first name, the link is made only while that is `GEMINI.md` and leads nowhere near the
+shared file; any other setting, or one it cannot read, is reported instead. The paths come
+from each tool's source as installed here (Codex 0.162, opencode 1.18, omp 18.4, Gemini CLI
+0.74, agy) and Claude Code's memory documentation.
 
 For Freehand's startup-directory, trust and hook caveats, see
 [Freehand setup](../agent-setup.md#freehand).

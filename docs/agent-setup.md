@@ -226,10 +226,9 @@ agents: the PATH tmux was started with, a folder agents usually install to such 
 `TMUXRC_LAUNCHERS`.
 
 Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) at session
-start. Link it to your shared instructions using
-[the shared-file setup](deploy/previews.md#one-instruction-file-for-every-agent),
-checking that the target exists rather than just the symlink. Start a new session after
-linking it.
+start. `make link-instructions` links it to your shared instructions
+([the shared-file setup](deploy/previews.md#one-instruction-file-for-every-agent)); start a
+new session after.
 
 Project instructions load from the Git root down to the starting directory, not from
 child repositories or a later shell `cd`. Start in the intended repository/worktree;

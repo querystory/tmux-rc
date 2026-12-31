@@ -97,10 +97,12 @@ def test_edit_elsewhere_passes(tmp_path):
     assert guard(event, tmp_path / "root") == 0
 
 
-def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
+def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None, **extra):
     moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
-    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", *moved}}
-    env.update({k: str(v) for k, v in moved.items() if v is not None})
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"CLAUDE_CONFIG_DIR", "CODEX_HOME", *moved}
+           and not k.startswith("OPENCODE_DISABLE")}
+    env.update({k: str(v) for k, v in {**moved, **extra}.items() if v is not None})
     path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
                           text=True, env={**env, "HOME": str(home), "PATH": path})
@@ -203,3 +205,95 @@ def test_other_history_hooks(tmp_path, harness, installed, configured):
     assert (f"{harness} never runs" in out.stdout) == (installed and not configured)
     if harness == "opencode" and installed:  # unset, the default ~/.config is searched
         assert "opencode never runs" not in agent_hooks("check", tmp_path).stdout
+
+
+def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
+    for cli in ("codex", "opencode", "gemini", "agy", "claude"):
+        executable(tmp_path / "bin" / cli, "#!/bin/sh\nexit 0\n")
+    shared, claude = tmp_path / ".config/agents/AGENTS.md", tmp_path / ".claude/CLAUDE.md"
+    mine = tmp_path / ".config/opencode/AGENTS.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("my own rules\n")
+    claude.parent.mkdir()
+    claude.write_text("# mine\n@~/.config/agents/AGENTS.md.bak\n")
+    (tmp_path / ".gemini").mkdir()
+    (tmp_path / ".gemini/GEMINI.md").symlink_to(shared)  # the old setup: memories hit everyone
+    before = agent_hooks("check", tmp_path).stdout
+    assert before.count("(make link-instructions)") == 4 and "opencode/AGENTS.md: move" in before
+    agent_hooks("link", tmp_path)
+    out = agent_hooks("link", tmp_path).stdout
+    assert "skipped  " in out and "opencode/AGENTS.md: move" in out and "done" not in out
+    assert (tmp_path / ".codex/AGENTS.md").resolve() == shared.resolve()
+    assert not (tmp_path / ".gemini/AGENTS.md").exists()  # not while GEMINI.md is the shared file
+    assert mine.read_text() == "my own rules\n"
+    assert claude.read_text().endswith(".bak\n\n@~/.config/agents/AGENTS.md\n")
+    gemini = json.loads((tmp_path / ".gemini/settings.json").read_text())
+    assert gemini["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
+    check = agent_hooks("check", tmp_path).stdout
+    assert "make link-instructions)" not in check and "Gemini may save memories into" in check
+    gemini_md = tmp_path / ".gemini/GEMINI.md"  # memories through a link yet to be made
+    gemini_md.unlink()
+    gemini_md.symlink_to(tmp_path / ".gemini/AGENTS.md")
+    assert "GEMINI.md: Gemini may save" in agent_hooks("check", tmp_path).stdout
+    gemini_md.unlink()
+    mine.unlink()  # opencode falls back to ~/.claude/CLAUDE.md, so its rules move first
+    assert "opencode reads" in agent_hooks("link", tmp_path).stdout
+    for off in ("", "_PROMPT"):  # as opencode parses its switches
+        for value in ("0", "true"):
+            out = agent_hooks("check", tmp_path, **{f"OPENCODE_DISABLE_CLAUDE_CODE{off}": value})
+            assert ("opencode reads" in out.stdout) == (value == "0")
+            assert ("opencode/AGENTS.md: link to" in out.stdout) == (value == "true")
+    claude.write_text("@~/.config/agents/AGENTS.md\n")
+    agent_hooks("link", tmp_path)
+    for link in (".gemini/AGENTS.md", ".config/opencode/AGENTS.md"):
+        assert (tmp_path / link).resolve() == shared.resolve()
+    (tmp_path / ".gemini/AGENTS.md").unlink()  # a regular memory file is never named
+    gemini_md.write_text("saved\n")
+    (tmp_path / ".gemini/AGENTS.md").symlink_to(gemini_md)
+    assert "GEMINI.md: Gemini may save" not in agent_hooks("check", tmp_path).stdout
+    for name in ("AGENTS.md", "GEMINI.md"):  # nor are both linked to one missing file
+        (tmp_path / ".gemini" / name).unlink()
+        (tmp_path / ".gemini" / name).symlink_to(tmp_path / "dotfiles/GEMINI.md")
+    assert "GEMINI.md: Gemini may save" not in agent_hooks("check", tmp_path).stdout
+    claude.unlink()  # a CLAUDE.md that is the shared file never imports itself
+    claude.symlink_to(shared)
+    assert "import" not in agent_hooks("check", tmp_path).stdout
+    shared.unlink()
+    assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
+
+
+@pytest.mark.parametrize(("names", "linked"), [
+    (None, True), (["\ufeffGEMINI.md ", "AGENTS.md"], True), (3, False), ("unreadable", False),
+    ("./AGENTS.md", False), ([" ", "AGENTS.md"], False), (["/AGENTS.md", "AGENTS.md"], False),
+    (["../.gemini/AGENTS.md"], False), (["/GEMINI.md"], False), ("locked", False),
+    ("dangling", False), ("not utf-8", False), (0, False), (["GEMINI.md", 5, "AGENTS.md"], False),
+    ("context list", False)])
+def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
+    """Only a first context.fileName of GEMINI.md keeps Gemini's memories out of AGENTS.md."""
+    executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
+    settings = tmp_path / ".gemini/settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"context": None if names is None else {"fileName": names}}))
+    if names == "unreadable":
+        settings.chmod(0)
+    if names in ("locked", "dangling"):  # a link to a directory that can't be entered, or none
+        settings.unlink()
+        settings.symlink_to(tmp_path / "dotfiles/settings.json")
+        if names == "locked":
+            (tmp_path / "dotfiles").mkdir(mode=0)
+    if names == "not utf-8":
+        settings.write_bytes(b"\xff")
+    if names == "context list":
+        settings.write_text('{"context": []}')
+    setup = agent_hooks("link", tmp_path)
+    assert setup.returncode == 0 and (f"skipped  {settings}" in setup.stdout) == (not linked)
+    assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == linked
+    if names == "context list":  # malformed settings are left as they are
+        assert settings.read_text() == '{"context": []}'
+    if not linked:  # links made by hand are reported
+        for name in ("AGENTS.md", "GEMINI.md"):
+            (tmp_path / ".gemini" / name).symlink_to(tmp_path / ".config/agents/AGENTS.md")
+    check = agent_hooks("check", tmp_path).stdout
+    assert ("settings.json: context.fileName" in check) == (not linked) and "MISSING" in check
+    for name in ("AGENTS.md", "GEMINI.md"):
+        assert (f"{name}: Gemini may save" in check) == (not linked)

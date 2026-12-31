@@ -1,4 +1,4 @@
-.PHONY: live-call dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
+.PHONY: live-call dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks link-instructions doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
 
 # Dev server with auto-reload on source changes. Reload restarts the process (the
 # watcher's in-memory cache resets and rebuilds from tmux within a couple ticks — safe,
@@ -55,6 +55,10 @@ install-units:
 # nothing fails, so install them per host, and let `doctor` say what a host lacks.
 install-agent-hooks:
 	uv run python scripts/agent_hooks.py install
+
+# One AGENTS.md for the CLIs agent_hooks.py knows (docs/deploy/previews.md); never replaces one.
+link-instructions:
+	uv run python scripts/agent_hooks.py link
 
 doctor:
 	uv run python scripts/agent_hooks.py check
