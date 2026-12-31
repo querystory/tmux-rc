@@ -190,14 +190,14 @@ export const listed = (pane, session) => !internal(pane) || session === pane.ses
 // replaced reads as not listed yet. Stopped is its session closing (past the launch grace
 // from `t`: a new pane takes a tick to show), or going quiet since `at` with no page: after
 // CATCH_UP_GRACE, as a landed page is seen on scratch's next scan, up to ten seconds later.
-export const CATCH_UP_PAGE = "/scratch/help/", CATCH_UP_GRACE = 20;
+export const CATCH_UP_PAGE = "/scratch/help/", CATCH_UP_GRACE = 20, CATCH_UP_START_MS = 30000;
 export function catchUp(run, panes, nowMs = Date.now()) {
   const stopped = (why) => ({ state: "stopped", label: "Catch up stopped", why });
   if (!run) return { state: "idle", label: "Catch up" };
   if (run.ready) return { state: "ready", label: "Catch up ready" };
   if (run.error) return stopped(run.error);
   const pane = run.pane && panes.find((p) => p.pane_id === run.pane && (!run.birth || p.birth === run.birth)); // not the process it replaced
-  if (run.pane && !pane && nowMs - run.t > LAUNCH_GRACE_MS) return stopped("Its session closed before its page was ready.");
+  if (run.pane && !pane && nowMs - run.t > CATCH_UP_START_MS) return stopped("Its session closed before its page was ready.");
   if (pane && rawNeedsYou(pane)) return { state: "asks", label: "Catch up needs you", why: "Its session is asking you something." };
   const quiet = Number(pane?.state_since) || 0;
   if (pane && !isRunning(pane, nowMs) && quiet * 1000 > run.at && nowMs / 1000 - quiet > CATCH_UP_GRACE) return stopped("Its session stopped without a page. Open it to see why.");

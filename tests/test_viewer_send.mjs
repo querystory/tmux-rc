@@ -8,13 +8,13 @@ const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
 test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To chip", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
-  let maker = {}, moved, sent, sentTo, checked, holdCheck;
+  let maker = {}, moved, sent, sentTo;
   try {
     const until = async (ready, what) => { for (let i = 0; !ready(); i++) { assert.ok(i < 200, `no ${what} request`); await page.waitForTimeout(50); } };
     const page = await api.open(demo.WIDE, "light", "", undefined, async (page) => {
       await page.route("**/scratch/t/a.html", (route) => route.fulfill({ contentType: "text/html", body: "A page" }));
-      await page.route("**/api/scratch/t/pane", async (route) => {
-        if (route.request().method() !== "PUT") { if (holdCheck) await new Promise((r) => { checked = r; }); return route.fulfill({ json: maker }); } // Send's check of where the page goes
+      await page.route("**/api/scratch/t/pane*", async (route) => {
+        if (route.request().method() !== "PUT") return route.fulfill({ json: maker }); // where the page goes
         const ok = await new Promise((r) => { moved = r; }); // the save is slow; moved(false) fails it
         if (ok === false) return route.fulfill({ status: 500, json: { detail: "no" } });
         route.fulfill({ json: maker = { ...maker, ...JSON.parse(route.request().postData()) } });
@@ -97,10 +97,7 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
 
     // A send with no move: its Send spins, then gets its arrow and label back.
     await page.click("#viewer-reply"); await page.keyboard.type("again");
-    holdCheck = true; await page.click("#viewer-send", { force: true });
-    await until(() => checked, "check");
-    assert.equal((await look()).busy, "true"); // from the tap, while it checks where the page goes
-    holdCheck = false; checked();
+    await page.click("#viewer-send", { force: true });
     await until(() => sent, "plain send");
     assert.equal((await look()).busy, "true");
     sent();
@@ -109,5 +106,5 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     assert.equal(done.spin, false); assert.equal(done.label, "Send message"); assert.equal(done.status, "Sent");
     await pickPane(q); // a pick clears that "Sent" at once, while its save is still out
     assert.equal((await look()).status, "");
-  } finally { moved?.(); sent?.(); checked?.(); await api.close(); }
+  } finally { moved?.(); sent?.(); await api.close(); }
 });

@@ -171,11 +171,11 @@ test("parsePasteHtml stashes wrapped/unquoted img data URLs without touching cap
   const decPct = await fetchPastedImage(parts2[0].src, { measure: async () => ({ w: 8, h: 8 }) });
   assert.deepEqual(Buffer.from(await decPct.file.arrayBuffer()), copyPngBytes);
 
-  assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
-  assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
+  assert.match(sendBlock({ sending: new Set(), loading: true, empty: false }), /Loading pasted image/);
+  assert.match(sendBlock({ sending: new Set(["%1"]), pane: "%1", loading: true, empty: false }), /Still sending/);
   const over = tooManyFiles([{ file: {} }, { file: {} }, { file: {} }], 2);
   assert.match(over, /Too many attachments \(3; max 2\)\. Remove 1 to send\./);
-  assert.equal(sendBlock({ sending: false, empty: false, tooMany: over }), over);
+  assert.equal(sendBlock({ sending: new Set(), empty: false, tooMany: over }), over);
 });
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);

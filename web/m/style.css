@@ -2044,7 +2044,7 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 .pr-confirm button { width: 100%; min-height: 48px; margin-top: 8px; border-radius: 6px; font-weight: 600; }
 @container prs (min-width: 900px) {
   .pr-head, .pr-row { display: grid; grid-template-columns: 76px 112px minmax(0, 1fr) repeat(3, 44px) 120px 60px 48px; gap: 0 10px; }
-  .pr-head { position: sticky; top: 62px; z-index: 2; padding: 8px 0 4px; border-bottom: 1px solid var(--line); background: var(--bg); box-shadow: 0 -8px 0 var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; } /* right under the search */
+  .pr-head { position: sticky; top: 64px; z-index: 2; padding: 8px 0 4px; border-bottom: 1px solid var(--line); background: var(--bg); box-shadow: 0 -8px 0 var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; } /* right under the search */
   .pr-head :is(:nth-child(4), :nth-child(5), :nth-child(6), :last-child) { text-align: right; }
   .pr-row { min-height: 44px; padding: 3px 0; }
   .pr-meta { display: contents; }

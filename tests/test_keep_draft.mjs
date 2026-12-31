@@ -177,7 +177,7 @@ test("a new version never reloads over a gone pane's draft, open or not; Reload 
   let asked = "";
   page.once("dialog", (d) => { asked = d.message(); d.dismiss(); });
   await page.click("#reload-update");
-  assert.match(asked, /Unsent drafts will be discarded/);
+  assert.match(asked, /drafts that can't be kept, will be discarded/);
   await page.goBack();
   await says(page, "draft-status", GONE);
   assert.equal(await page.textContent("#reply"), PROMPT);

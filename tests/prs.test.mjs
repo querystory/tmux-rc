@@ -111,19 +111,19 @@ test("a question is about the PR it links and each the parser says it asks about
   const offered = about({ prompt: "Given #398, merge #412?", link: href(412), prs: [pr(398), pr(412)] }, [{ href: href(412), text: "PR" }]);
   assert.deepEqual(offered.map((l) => l.href), [href(412), href(398)]); // the linked one leads, tracked or not
   const upstream = "https://github.com/example-org/other/pull/7", elsewhere = "https://git.example.com/example-org/shop-api/pull/7";
-  assert.deepEqual(about({ prompt: "Review this?", link: upstream }, [{ href: upstream, text: "PR" }]), [upstream]); // linked, though the pane never worked on it
-  assert.deepEqual(about({ prompt: "Review this?", link: elsewhere }, [{ href: elsewhere, text: "PR" }]), []); // not GitHub: it stays the question's link
+  assert.deepEqual(about({ prompt: "Review this?", link: upstream }, [{ href: upstream, text: "PR" }]).map((l) => l.href), [upstream]); // linked, though the pane never worked on it
+  assert.deepEqual(about({ prompt: "Review this?", link: elsewhere }, [{ href: elsewhere, text: "PR" }]).map((l) => l.href), []); // not GitHub: it stays the question's link
   const comment = `${upstream}#issuecomment-5`, search = "https://github.com/search?q=example-org/shop-api/pull/7";
   assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: comment }, links: [{ href: comment, text: "PR" }] }), [{ href: upstream, open: comment, text: "PR" }]); // its PR, a tap still opening the comment
   const www = "https://www.github.com/example-org/other/pull/41", other41 = "https://github.com/example-org/other/pull/41";
-  assert.deepEqual(about({ prompt: "Review this?", link: www }, [{ href: www, text: "PR" }]), [other41]);
-  assert.deepEqual(about({ prompt: "Merge example-org/other#41?", link: other41 }, [{ href: other41, text: "PR" }]), [other41]); // not the pane's #41
-  assert.deepEqual(about({ prompt: "Merge it and example-org/shop-api#41?", link: other41 }, [{ href: other41, text: "PR" }]), [other41, href(41)]);
-  for (const prompt of ["Merge not-example-org/shop-api#41?", "Merge #41 and example-org/shop-api#410?"]) assert.deepEqual(about({ prompt, link: other41 }, [{ href: other41, text: "PR" }]), [other41], prompt);
+  assert.deepEqual(about({ prompt: "Review this?", link: www }, [{ href: www, text: "PR" }]).map((l) => l.href), [other41]);
+  assert.deepEqual(about({ prompt: "Merge example-org/other#41?", link: other41 }, [{ href: other41, text: "PR" }]).map((l) => l.href), [other41]); // not the pane's #41
+  assert.deepEqual(about({ prompt: "Merge it and example-org/shop-api#41?", link: other41 }, [{ href: other41, text: "PR" }]).map((l) => l.href), [other41, href(41)]);
+  for (const prompt of ["Merge not-example-org/shop-api#41?", "Merge #41 and example-org/shop-api#410?"]) assert.deepEqual(about({ prompt, link: other41 }, [{ href: other41, text: "PR" }]).map((l) => l.href), [other41], prompt);
   assert.equal(askPrs({ prs, question: { prompt: "Merge it?", link: href(41) }, links: [{ href: href(41), text: "Cart totals discussion" }] })[0].text, "Cart totals discussion"); // untitled: the link's words
   for (const tab of [`${href(41)}/files#r9`, `${href(41)}/commits/0a1b2c3`, `${href(41)}/conflicts`, `${href(41)}/changes`]) assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: tab }, links: [{ href: tab, text: "PR" }] }).map((l) => [l.href, l.open]), [[href(41), tab]]); // the pane's own, opening at the tab
-  assert.deepEqual(about({ prompt: "See this?", link: `${href(41)}?notification_referrer_id=1` }, [{ href: `${href(41)}?notification_referrer_id=1`, text: "PR" }]), [href(41)]); // the pane's own, by its own URL
-  assert.deepEqual(about({ prompt: "See this?", link: search }, [{ href: search, text: "PR" }]), []);
+  assert.deepEqual(about({ prompt: "See this?", link: `${href(41)}?notification_referrer_id=1` }, [{ href: `${href(41)}?notification_referrer_id=1`, text: "PR" }]).map((l) => l.href), [href(41)]); // the pane's own, by its own URL
+  assert.deepEqual(about({ prompt: "See this?", link: search }, [{ href: search, text: "PR" }]).map((l) => l.href), []);
   for (const href of [elsewhere, search, "https://github.com/example-org/shop-api/tree/main/pull/7"]) assert.equal(plainPr({ href, text: "PR" }, {}), null);
   assert.equal(plainPr({ href: upstream, open: comment }, {}).open, comment); // its title opens the comment linked
   for (const text of [undefined, 7, " ", "\u202E", "\u200F", "\u200B"]) assert.equal(plainPr({ href: upstream, text }, {}).title, "example-org/other#7"); // no words: its ref

@@ -25,11 +25,11 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     for (const n of [377, 412, 81, 398, 388]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.equal(await line(377).locator(".pr-body .pr-rvs").textContent(), "maraqs-review"); // opened, above its checks
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
+    const tones = async (n) => (await line(n).locator(".pr-chips > span:not(.pr-rv)").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
+    assert.deepEqual([await tones(412), await tones(388)], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"]]); // orange only for a downside
     await line(413).locator("[data-pr-open] >> visible=true").click(); // its pane's card holds it too, hidden
     assert.match(await line(413).locator(".pr-field").textContent(), /^How to test\nRefund half of a paid demo order/); // its template's field
     assert.match(await line(413).locator(".pr-live >> visible=true").textContent(), /^Live \d+ h$/); // filled in apart from the markup, which a minute passing leaves alone
-    const tones = async (n) => (await line(n).locator(".pr-chips > span:not(.pr-rv)").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
-    assert.deepEqual([await tones(412), await tones(388)], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"]]); // orange only for a downside
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
@@ -215,7 +215,7 @@ test("each line says under its title what it changes, on a phone and wide; wide,
         assert.ok(await entry.locator(".pr-name").evaluate((n) => n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().width > 300)); // never cut to "…"
         await page.locator('.pr-group[data-group="more"] summary').click();
         await page.locator("#landing").evaluate((l) => { l.scrollTop += 400; });
-        const [search, head] = await Promise.all([".prs-view .search", ".pr-head"].map((s) => page.locator(s).boundingBox()));
+        const [search, head] = await Promise.all([".prs-view .find-row", ".pr-head"].map((s) => page.locator(s).boundingBox()));
         assert.ok(head.y >= search.y + search.height && head.y < search.y + search.height + 12, JSON.stringify([search, head])); // right under the search
       }
       const [title, said] = await Promise.all([".pr-name", ".pr-sum"].map((s) => entry.locator(s).boundingBox()));
@@ -526,7 +526,7 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     await alone.locator("[data-pr-open]").click();
     assert.deepEqual(await alone.locator(".pr-acts button").filter({ hasText: /Merge|Ask/ }).allTextContents(), ["Merge anyway"]); // nobody to ask again
     await alone.getByRole("button", { name: "Merge anyway" }).click();
-    assert.match(await page.textContent("#send-what"), /anyway: I have seen what is outstanding \(call: CI passed, no review\) and want it merged as it is/);
+    assert.equal(await page.textContent("#send-what"), 'Send "merge https://github.com/example-org/shop-api/pull/398" to flaky test hunter?');
     await page.click("#send-cancel");
     await page.click('.prs-view [data-group="more"] summary');
     const pushed = page.locator(".prs-view article", { hasText: "#77" });
