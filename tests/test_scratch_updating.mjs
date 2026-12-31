@@ -2,7 +2,7 @@
 // the real routes: an HTML page can't say so itself, and once looked merely old. Needs the
 // Makefile's Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -25,12 +25,18 @@ test("an open page says it is being updated until it is done, its agent stops or
   for (const [size, viewport] of [["desktop", demo.WIDE], ["phone", demo.PHONE]]) await t.test(size, async () => {
     write("garden", "index.html", "<p>Beds as of March"); meta("garden", { updating: "Adding the spring beds" });
     write("notes", "index.md", "# Notes"); meta("notes", { title: "Notes", updating: "More notes" });
-    const page = await api.open(viewport, "light", "#view=scratch&open=/scratch/garden/", undefined, (p) => p.clock.install());
+    utimesSync(path.join(root, "garden", "index.html"), api.now - 3 * 3600, api.now - 3 * 3600); // its page, three hours before the browser's clock
+    const page = await api.open(viewport, "light", "#view=scratch&open=/scratch/garden/", undefined, (p) => p.clock.install({ time: api.now * 1000 }));
     const line = page.locator("#viewer-updating"), ask = () => page.clock.fastForward(5000);
     const reads = (words) => line.filter({ hasText: words }).waitFor({ timeout: 10000 });
     const spins = () => line.evaluate((node) => getComputedStyle(node, "::before").animationName);
     await reads(/^Updating: Adding the spring beds$/);
     assert.equal(await line.getAttribute("role"), "status");
+    assert.equal(await page.textContent("#viewer-when"), "Updated 3h ago"); // its newest file, as its gallery card says it
+    write("garden", "index.html", "<p>Beds as of April"); utimesSync(path.join(root, "garden", "index.html"), api.now - 3600, api.now - 3600);
+    await ask(); await page.locator("#viewer-reload").waitFor();
+    assert.equal(await page.textContent("#viewer-when"), "Updated 3h ago"); // the page shown's, till it reloads
+    await page.locator("#viewer-reload").click(); await page.locator("#viewer-when").filter({ hasText: "Updated 1h ago" }).waitFor();
     assert.ok(await line.evaluate((node) => node.getBoundingClientRect().bottom <= document.querySelector("#scratch-viewer iframe").getBoundingClientRect().top && node.scrollWidth <= node.clientWidth), "above the page, all of it in view");
     await page.evaluate(() => [...document.querySelectorAll("style")].find((s) => s.textContent.includes("demo-still")).remove());
     assert.equal(await spins(), "none"); // reduced motion: the ring stands still beside the words
@@ -110,9 +116,12 @@ test("an open page says it is being updated until it is done, its agent stops or
     await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/garden/"; });
     await reads("beds and paths");
     assert.ok(await line.evaluate((node) => node.clientHeight <= 72 && node.scrollHeight > node.clientHeight));
+    const when = page.locator("#viewer-when");
+    await when.filter({ hasText: /^Updated / }).waitFor();
     await page.frameLocator("#scratch-viewer iframe").locator("a").click();
     await line.waitFor({ state: "hidden" }); await ask(); await page.waitForTimeout(300);
     assert.equal(await line.isVisible(), false);
+    assert.equal(await when.isVisible(), false); // nor its age
     await page.close();
   });
 });

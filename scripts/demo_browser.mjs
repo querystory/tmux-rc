@@ -204,7 +204,7 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
     browser = await browse();
   } catch (e) { await close(); throw e; }
   return {
-    base, close,
+    base, close, now, // the fleet's NOW, where every page's clock starts
     // /m at `hash`, once its first state has arrived. Waiting on the API rather than a
     // selector means a UI that renames its markup still renders instead of failing. `socket`
     // stands in for Live Mode, and `prepare` adds routes before the page loads.
