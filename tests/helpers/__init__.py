@@ -1,6 +1,7 @@
 """Helpers several Python test files share (the browser tests' are the .mjs files beside this).
 The fixtures among them are in conftest.py."""
 import asyncio
+import base64
 import errno
 import json
 import os
@@ -119,3 +120,16 @@ def proxy_app(fleet):
     app.state.fleet = fleet
     app.add_middleware(peers.PeerProxy)
     return app
+
+
+def codex_signed_in(home, user, workspace, at=None):
+    """An invented Codex login in `home`: an auth.json whose id_token names `user` and
+    `workspace` (unsigned; only its claims are read), written at `at` if given."""
+    claims = {"https://api.openai.com/auth": {"chatgpt_user_id": user}}
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    home.mkdir(parents=True, exist_ok=True)
+    auth = home / "auth.json"
+    auth.write_text(json.dumps({"tokens": {"id_token": f"e30.{body}.sig",
+                                           "account_id": workspace}}))
+    if at is not None:
+        os.utime(auth, (at, at))

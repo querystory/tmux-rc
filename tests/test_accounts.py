@@ -21,7 +21,7 @@ import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, antigravity, expunge, google_quota, plan_usage
 from openbus.watcher import Watcher
-from tests.helpers import executable
+from tests.helpers import codex_signed_in, executable
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -51,7 +51,7 @@ def home(tmp_path, monkeypatch):
     (home / ".codex2").mkdir()
     (home / ".codex2" / "auth.json").touch()
     (home / ".codex" / "sessions").mkdir(parents=True)
-    (home / ".codex" / "auth.json").touch()  # present, never read
+    (home / ".codex" / "auth.json").touch()  # present, with no login id in it
     return home
 
 
@@ -272,6 +272,14 @@ def test_two_dirs_on_one_login_flag_each_other(home):
     assert found["~/.claude-demo"]["same_as"] == [str(home / ".claude")]
     assert found["~/.claude"]["login"] == "dev@example.com"
     assert [p for p, f in found.items() if f["same_as"]] == ["~/.claude", "~/.claude-demo"]
+    # Codex too, by the ids in each home's auth.json.
+    codex_signed_in(home / ".codex", "user-a", "ws-1")
+    codex_signed_in(home / ".codex2", "user-a", "ws-1")
+    codex_signed_in(home / ".codex3", "user-a", "ws-2")  # another workspace: another plan
+    codex_signed_in(home / ".codex4", "user-b", "ws-1")  # a teammate: another login
+    found = _by_dir(home)
+    assert found["~/.codex"]["same_as"] == [str(home / ".codex2")]
+    assert found["~/.codex3"]["same_as"] == found["~/.codex4"]["same_as"] == []
 
 
 def test_a_forgotten_dir_comes_back_when_added_again(home):

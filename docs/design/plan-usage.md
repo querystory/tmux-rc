@@ -254,9 +254,22 @@ request:
 - **Claude** is keyed by `oauthAccount.accountUuid` from the config's `.claude.json`
   (inside an overridden config dir, else `~/.claude.json`). Two config dirs logged into
   one account collapse to one row.
-- **Codex** is keyed by its home directory. Its
-  account id lives only inside `auth.json`'s tokens, and keeping the Codex path entirely
-  credential-free was worth more than merging the rare case of two homes on one login.
+- **Codex** is keyed by its login: a digest of the user id from `auth.json`'s id_token and
+  the workspace id beside it (or in the token), read for those alone; no token is used or
+  sent. It was keyed by its home at first, to keep the
+  Codex path away from the file holding its tokens, but a home changes hands: when
+  `~/.codex` was signed in to another login, that login's readings carried on the old
+  one's line, so a full meter seemed to fall to 19%, while two homes on one login showed
+  as two meters. Homes on one login now fold into one meter with the newest reading. A
+  session names the login it ran on in its first line, with the same two ids, so a session
+  still running on a home's previous login after a sign-in is not counted for the new
+  one. A log from a Codex too old to say counts only if written after the home's
+  `auth.json` (the token's `auth_time` was rejected as that bound: a browser that reuses
+  its session signs a new workspace in under an old time). On upgrade, a home's readings
+  since that write are copied to the login's meter, keeping the folder's rows for a
+  rollback, unless a session log of another login was written there since (no saved row
+  says whose a reading is, so that home's chart starts over); older ones stay unread rather than be pinned on a login that may not have made
+  them. A keyring login has no readable id, so its home still names it.
 
 **omp** can sign in to a Claude plan too, and its use counts against the same 5h and 7d as
 Claude Code's. Without it, an account used only from omp panes read as idle, so the strip
@@ -301,12 +314,13 @@ it crowded the header, truncated the pane title, and a red percentage there read
 
 **Codex: its own session logs.** Every `token_count` event in
 `<home>/sessions/YYYY/MM/DD/*.jsonl` carries `rate_limits` with `used_percent`,
-`window_minutes` and `resets_at`. No credential, no network, and the numbers are exactly
-what Codex itself was told. Fragile, undocumented points: the slot names lie (a
+`window_minutes` and `resets_at`. No token, no network, and the numbers are exactly
+what Codex itself was told (which login they belong to is read locally from `auth.json`,
+under Accounts above). Fragile, undocumented points: the slot names lie (a
 weekly-only plan reports its week as `primary`, with no `secondary`), so windows are named
 by `window_minutes`; older builds sent `resets_in_seconds` instead of `resets_at`; and a
 `limit_id` other than `codex` is a different meter and is skipped. Logs reach hundreds of
-MB, so only the last MiB of a log is read. Concurrent sessions each write their own log,
+MB, so only a log's first line (the session's login) and its last MiB are read. Concurrent sessions each write their own log,
 so the most recently touched file need not hold the newest numbers: logs are scanned
 newest-touched first and the newest event wins, stopping at the first log last written
 before that event (it cannot hold a newer one). A sample is
