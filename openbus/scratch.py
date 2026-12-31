@@ -1282,7 +1282,7 @@ def _at(root: Path, name: str) -> dict | None:
 def viewed(root: Path, name: str) -> dict | None:
     """The card of the folder the scratch viewer has open, archived as placeholder's: read once
     for all its check answers. None for no folder, or one in progress, whose placeholder
-    reloads itself."""
+    asks on its own (scratch_ask.js)."""
     i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
     return i if i and not i["pending"] else None
 
