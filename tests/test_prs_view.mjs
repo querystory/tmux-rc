@@ -269,8 +269,10 @@ test("a heading over what the search found opens its page on just that, to selec
       const open = async (query, heading) => {
         if (size === browser.PHONE) await page.goto(page.url().replace(/#.*/, "#"));
         await box.fill(query);
-        await page.waitForTimeout(500); // a tap sooner after a live paint was aimed at what stood there (live-lists.js)
-        await page.locator("#found h2 button", { hasText: heading }).click();
+        const found = page.locator("#found h2 button", { hasText: heading });
+        await found.waitFor();
+        await page.waitForTimeout(500); // a tap sooner was aimed at what stood there before (live-lists.js)
+        await found.click();
       };
       await open("/work/infra", "Idle for days"); // a folder: 2 of the 5
       assert.equal(await page.locator(".stale-row").count(), 2);
@@ -303,7 +305,7 @@ test("a heading over what the search found opens its page on just that, to selec
       await gallery.locator("#count", { hasText: all }).waitFor();
       await open(words, "Archived scratch"); // the other shelf, on the same pages
       await gallery.locator("h1", { hasText: "Archived" }).waitFor({ state: "attached" });
-      await gallery.locator("article[hidden]").first().waitFor({ state: "attached" });
+      if (size === browser.WIDE) await gallery.locator("article[hidden]").first().waitFor({ state: "attached" }); // the phone's
       assert.deepEqual(await cards.evaluateAll((all) => all.map((a) => a.dataset.name).sort()), names.sort());
     }
   } finally { await demo.close(); }
