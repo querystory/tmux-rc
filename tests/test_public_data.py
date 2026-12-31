@@ -24,7 +24,7 @@ PROVENANCE = re.compile(r"real (?:capture|pane)|anonymi[sz]ed|saniti[sz]ed", re.
 # The longest invented sample is under 5k; a whole real pane runs to 9k and more.
 CAPTURE_CAP = 6000
 
-FIXTURES = [*SAMPLES, *(ROOT / "research/eval").glob("*/*.json"),
+FIXTURES = [*(ROOT / "research/eval").glob("*/*.json"),  # SAMPLES among them
             *(ROOT / "research/samples").glob("*.txt")]
 
 
@@ -38,12 +38,20 @@ def test_only_example_addresses_pass(text, private):
     assert bool(PRIVATE.search(text)) is private
 
 
-@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
+# Named by path: a basename can repeat (two cases.json), and pytest numbers repeats in listing
+# order, which differs between runners, so CI's shards (tests/conftest.py) would disagree.
+@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_fixture_names_no_one(path):
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".json":  # decoded, so an escape (\/, \u0040) hides nothing
         text = json.dumps(json.loads(text), ensure_ascii=False)
     assert not PRIVATE.findall(text)
+
+
+def test_every_fixture_has_an_id_of_its_own():
+    mark = test_fixture_names_no_one.pytestmark[0]
+    ids = [mark.kwargs["ids"](p) for p in mark.args[1]]
+    assert len(set(ids)) == len(ids)
 
 
 @pytest.mark.parametrize("path", SAMPLES, ids=lambda p: p.stem)
