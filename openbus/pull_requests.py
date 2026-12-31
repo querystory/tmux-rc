@@ -17,8 +17,8 @@ from threading import Event
 
 from . import agent_history, tmux
 from .agents import AGENTS
-from .pr_export import COPILOT, Export, bot, decided, summary
-from .pr_git import Clones, running
+from .pr_export import COPILOT, Export, bot, decided, sections, summary
+from .pr_git import Clones, live, running
 from .pr_github import GitHub
 from .pr_lines import patch
 from .scratch import load, save
@@ -104,7 +104,7 @@ def unlisted(repo: str, number: int, title: str | None, why: str) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "approved": {},
+            "at": "", "head": "", "since": 0, "people": {}, "approved": {}, "live": None, "fields": [],
             "unlisted": why}
 
 
@@ -337,6 +337,7 @@ class Board:
                 return
             shot = self._shown(repo, states)
             clone = self.clones.look(repo)
+            names = self.clones.fields(repo) if clone else ()
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     if row["state"] == "OPEN" and self.clones.landed(
@@ -355,7 +356,8 @@ class Board:
                     found[key] |= {
                         "kept": tracked[key],
                         "on_branch": on_branch.get((clone, found[key].get("branch"))),
-                        "live": not here or here[0] != repo or found[key]["head"] in here[1]}
+                        "fields": sections(found[key].get("body", ""), names),
+                        **live(here, repo, found[key])}
             if not self._complete:  # a first look shows as it goes
                 self._finished |= {k for k, f in found.items() if f["state"] != "OPEN"}
                 self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
@@ -399,13 +401,14 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
         if of is not None and key not in of:
             continue
         state, why = status(f)
-        if state == "ready" and not f["live"]:
+        if state == "ready" and f["live"] == 0:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
         group = place(state, key in on_panes)  # where it was: Merging leaves it there
         if key in read["merging"]:
             state, why = "merging", "merge sent to its session, not on its base yet"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
-                                         "flags", "impact", "at", "head")},
+                                         "flags", "impact", "at", "head", "live")},
+                    "older": f.get("older", 0), "fields": f["fields"],
                     "summary": f.get("summary", ""), "decided": f.get("decided", []),
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),

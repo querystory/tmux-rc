@@ -17,6 +17,9 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
     for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
+    await line(413).locator("[data-pr-open] >> visible=true").click(); // its pane's card holds it too, hidden
+    assert.match(await line(413).locator(".pr-field").textContent(), /^How to test\nRefund half of a paid demo order/); // its template's field
+    assert.match(await line(413).locator(".pr-live >> visible=true").textContent(), /^Live \d+ h$/); // filled in apart from the markup, which a minute passing leaves alone
     const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
     const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
     assert.deepEqual([await tones(412), await tones(388), (await tones(377))[0]], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"], "grey Approved by mara"]); // orange only for a downside; an approval, unproven for the last commit, is no good news

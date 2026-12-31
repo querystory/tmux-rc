@@ -201,7 +201,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   }
   function tick() { // apart from the markup, so a minute passing redraws no line
     const now = Date.now() / 1000;
-    for (const [url, node] of nodes) text(node.querySelector(".pr-wait"), node._pr.since ? span(now - node._pr.since) : "");
+    for (const node of nodes.values()) entries.ages(node);
     $(".pr-fresh").classList.toggle("late", failed || !!data?.failed);
     text($(".pr-fresh"), failed ? "The daemon didn't answer. Trying again…" : !data?.complete ? "Reading the pull requests from your panes…"
       : `${data.failed ? `${data.read_at ? "Not refreshed: " : ""}${data.failed}. ` : ""}${data.read_at ? `As of ${span(now - data.read_at)} ago` : ""}`);

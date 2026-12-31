@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues, plainPr } = await import(entry);
+const { span, footprint, chips, liveChip, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues } = await import(entry);
 const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 const { sendIntent } = await import("../web/m/pane-model.js");
@@ -43,6 +43,14 @@ test("the line shows only what there is to weigh", () => {
   assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
   assert.deepEqual(chips({ impact: null, flags: [] }), []);
   assert.deepEqual(chips({ impact: null, flags: [], approved: { ana: false, bo: true, cy: null } }), ["Approved by ana", "bo approved an earlier version", "cy approved, version unchecked"]);
+  const more = [["Accessibility", "worse"], ["Security", "none"]].map(([name, word]) => ({ name, word }));
+  assert.deepEqual(chips({ impact: { lines: more }, flags: [] }), ["Accessibility: worse"]); // a row the review newly weighs
+});
+
+test("the line says how long its head has run in integration, where one runs", () => {
+  const ago = Date.now() / 1000 - 7200;
+  assert.deepEqual([{ live: ago }, { live: 0, older: ago }, { live: 0, older: 0 }, { live: null }, {}, { live: 0, state: "notlive" }, { live: 0, older: ago, state: "notlive" }].map(liveChip),
+    ["Live 2 h", "Live, older head", "Not live", "", "", "", "Live, older head"]);
 });
 
 test("a diff is text, and says what it leaves out", () => {
