@@ -54,11 +54,14 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
-// The pull requests a question is about: the one it links, then each of the pane's it names.
+// The pull requests a question is about: the pane's one it links, then each the parser says
+// it asks about (asked_prs: question.prs looked up), as the pane tracks it, else a plain row.
 export function askPrs(pane) {
-  const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
-  const linked = (pr) => pr.href.toLowerCase() === link;
-  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
+  const key = (pr) => pr.href.toLowerCase(), link = askLink(pane)?.href.toLowerCase();
+  const tracked = new Map(groups(pane, []).prs.map((pr) => [key(pr), pr]));
+  const named = groups({ prs: pane?.asked_prs }, []).prs.map(({ state, ...pr }) => tracked.get(key(pr)) || pr);
+  const rows = [...tracked.has(link) ? [tracked.get(link)] : [], ...named.slice(0, 8)].toSorted((a, b) => (key(b) === link) - (key(a) === link));
+  return [...new Map(rows.map((pr) => [key(pr), pr])).values()];
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen

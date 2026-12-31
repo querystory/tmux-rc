@@ -86,7 +86,7 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 217
+CARD_VERSION = 218
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
@@ -1334,6 +1334,14 @@ class Watcher:
                 if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                     self._prs[s["pane_id"]] = known
             s["prs"] = shown(known, s.get("working_prs"))
+            # The PRs its question asks about, looked up the same way but kept out of the
+            # pane's own record: titled, and those not there when it was read left out.
+            q = s.get("question")
+            if asked := self._pr_titles.enrich([{**pr, "seen": s.get("parsed_at")} for pr in
+                                                (isinstance(q, dict) and q.get("prs")) or []]):
+                s["asked_prs"] = asked
+            else:
+                s.pop("asked_prs", None)
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
@@ -1471,8 +1479,8 @@ class Watcher:
                 s.get("pinned"),
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
-                tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
-                      for p in (s.get("prs") or [])),
+                *(tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
+                        for p in (s.get(field) or [])) for field in ("prs", "asked_prs")),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
                 s.get("session_summary"),
@@ -1725,7 +1733,8 @@ class Watcher:
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
-                known = indexed.pop(key, None) or pr
+                # When it was first seen, or carried with it from a moved session.
+                known = indexed.pop(key, None) or {"seen": time.time(), **pr}
                 indexed[key] = {**known, "session": pr["session"]} if pr.get("session") else known
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 

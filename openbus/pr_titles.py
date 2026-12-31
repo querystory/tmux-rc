@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -38,15 +39,18 @@ _PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:
 
 
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
-    """The PR's title and state; state MISSING only when GitHub itself answers that the
-    repository has no such PR (a bare #N about another repo lands on the pane's own).
-    None for every failure that proves nothing: network, auth, rate limit, a repository
-    this login cannot see. With an export of GitHub configured (pr_export.py) it is read
-    there instead, at no API cost, for each repository the export covers."""
+    """The PR's title and state, or None for every failure that proves nothing: network,
+    auth, rate limit, a repository this login cannot see. State MISSING (a bare #N about
+    another repo lands on the pane's own) comes two ways. With an export of GitHub configured
+    (pr_export.py), read instead at no API cost for each repository it covers, from a bucket
+    export that has passed the number: no PR, whenever named. Else from GitHub itself answering
+    that there is no such PR, with `at`, when it was asked: a number may be a PR's later, so it
+    disproves only what was named before."""
     if pr_export.configured() and ((found := pr_export.shared().title(repo, number))
                                    or pr_export.shared().covers(repo)):
         return found
     owner, _, name = repo.partition("/")
+    asked = time.time()  # what was named before the question was put
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
                      "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)
     try:
@@ -56,7 +60,7 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
             where = ["repository", "pullRequest"]
             missing = any(e.get("type") == "NOT_FOUND" and e.get("path") == where
                           for e in reply["errors"])
-            return {"title": None, "state": "MISSING"} if missing else None
+            return {"title": None, "state": "MISSING", "at": asked} if missing else None
         title, state = pr.get("title"), pr.get("state")
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,
@@ -140,7 +144,9 @@ class PRTitles:
                     if not self._closed:
                         raise
             if (info or {}).get("state") == "MISSING":
-                continue  # never there: no link worth showing
+                if (pr.get("seen") or 0) <= info.get("at", math.inf):
+                    continue  # never there when named: no link worth showing
+                info = None  # named since GitHub said so: shown, and checked again when due
             title = (info or {}).get("title")  # a draft marked ready stops being one
             out.append({**pr, **({"title": title} if title else {}),
                         **({"draft": info.get("draft", False)} if info else {}),
