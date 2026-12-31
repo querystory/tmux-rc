@@ -353,7 +353,7 @@ async def main():
         await d.cdp.call("Emulation.setDeviceMetricsOverride", d.ui, width=D.WIDTH, height=500,
                          deviceScaleFactor=1, mobile=False)
         await d.run([{"do": "type", "ref": await at(d, "field", "Search sessions"),
-                      "text": "lint"}])
+                      "text": "i"}])
         assert await d._run(d.ui, fold) == [500, 500]
         await click(d, 'link "lint autofix', "(below)")
         assert "pane=%2510" in await d._run(d.ui, "location.hash")

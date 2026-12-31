@@ -134,7 +134,7 @@ const check = () => { if (document.visibilityState !== "visible" || asking && Da
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); root.classList.contains("selecting") || location.reload(); }; // however late, it changed
+  img.onload = () => { answered(); !framed && q || root.classList.contains("selecting") || location.reload(); }; // however late, it changed (the app says its search again)
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
