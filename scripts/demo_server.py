@@ -101,6 +101,10 @@ def _capture(pane_id, **_):
     return demo.capture(FLEET[pane_id])
 
 
+# scripts/state_bench.mjs: the fleet changes every TICK seconds, as live; unset, it never does.
+TICK = float(os.environ.get("TMUXRC_DEMO_TICK") or 0)
+
+
 class DemoWatcher:
     """The slice of openbus.watcher.Watcher the HTTP routes read, over a frozen fleet."""
 
@@ -109,12 +113,20 @@ class DemoWatcher:
         self.snapshots = {}
         self.tmux_running = True
         self._version = 1
+        self._started = time.monotonic()
 
     @property
     def states(self):
-        return list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
+        # Each tick moves every pane's timers, as the live daemon's do, and one pane's events:
+        # tick k adds one to pane k - 1 (mod the fleet), so pane i has had (n + L - i - 1) // L.
+        n, size = self._ticks(), len(FLEET)
+        return [{**p, "updated_at": p["updated_at"] + n * TICK,
+                 "idle_seconds": p["idle_seconds"] + n * TICK,
+                 "events_seq": p["events_seq"] + (n + size - i - 1) // size} if TICK else p
+                for i, p in enumerate(FLEET.values())] + ([SIGN_IN] if _signing_in else [])
 
-    def state_version(self): return self._version
+    def _ticks(self): return int((time.monotonic() - self._started) / TICK) if TICK else 0
+    def state_version(self): return self._version + self._ticks()
     def pane_birth(self, _pane_id): return None
     def is_stale(self): return False
     def booted(self): return True
@@ -128,8 +140,12 @@ class DemoWatcher:
     def tool_for(self, _pane_id): return None
 
     async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - mirrors Watcher
-        await asyncio.sleep(timeout)  # nothing ever changes
-        return since
+        elapsed = time.monotonic() - self._started  # one reading: a tick may land meanwhile
+        if not TICK:
+            await asyncio.sleep(timeout)
+        elif self._version + int(elapsed / TICK) <= since:
+            await asyncio.sleep(min(timeout, TICK - elapsed % TICK))
+        return self.state_version()
 
 
 class DemoHistory(demo.History):
