@@ -671,6 +671,21 @@ def test_failed_parse_still_publishes_the_links_it_read(monkeypatch):
         assert links == ([] if text == "Working" else [link])  # stamped when first shown
 
 
+def test_failed_parse_drops_a_question_the_user_answered_below(monkeypatch):
+    ask = {"prompt": "Should I build A?", "answer_style": "text"}
+    frame = ["● Should I build A?\n────\n❯ \n────"]
+    w, _calls = _harness(monkeypatch, frame)
+    seq = [{"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
+            "headline": "Asking", "question": ask},
+           {"activity": "unknown", "tool": "claude", "events": [], "parse_ok": False}]
+    monkeypatch.setattr(W, "classify", lambda *_a, **_kw: dict(seq.pop(0)))
+    pane = _Pane(current_command="node")
+    assert _tick(w, pane)["question"] == ask
+    frame[0] = "● Should I build A?\n\n❯ yes\n\n● Building A.\n────\n❯ \n────"
+    state = _tick(w, pane)
+    assert state["question"] is None and state["headline"] == "Asking"
+
+
 def test_failed_parse_never_restores_the_last_cards_offers(monkeypatch):
     """Offers are buttons that send: a failed parse keeps the card, but not offers this
     parse did not read (the user may have typed since), nor the rows under an input a menu

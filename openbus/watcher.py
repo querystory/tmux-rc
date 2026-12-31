@@ -30,6 +30,7 @@ from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
+    answered,
     bootstrap,
     classify,
     place_input,
@@ -2832,7 +2833,9 @@ class Watcher:
             # Its question too, once no words on a screen that held through every retry
             # ask it (not a frame caught mid-repaint): answered and replaced (a
             # multi-question dialog's next tab), so its buttons would answer the new ask.
-            if retired and prompt_gone(text, self._question_prompt(state) or ""):
+            # Or, on the parser's own evidence, the user's turn below it answered it.
+            if (retired and prompt_gone(text, self._question_prompt(state) or "")) or answered(
+                    state.get("question"), text, state.get("tool")):
                 state.update(question=None, activity="unknown", waiting_on=None)
                 self._state_key[pane.id] = self._pending_key(state)
                 self._state_since[pane.id] = now
