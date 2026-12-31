@@ -407,6 +407,7 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     world.states[0]["prs"].append({"repo": shed, "number": 1})
     card = world.look()[8]
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
+    assert (card["review"], card["reviewers"]) == (None, [])  # nothing known of its reviews
     assert str(clone / ".git") in fetched  # found beside the other, and fetched while shown
     world.states, fetched[:] = [], []
     world.board.clones._fetched.clear()  # past the five minutes
@@ -414,7 +415,9 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     assert fetched == []  # kept, but neither shown nor fetched
     world.prs += [exported(8), exported(1, repo=shed)]  # the export catches up
     world.write()
-    assert sorted(p["repo"] for p in world.look().values()) == [REPO, shed]
+    listed = world.look()
+    assert sorted(p["repo"] for p in listed.values()) == [REPO, shed]
+    assert all(p["review"] and p["reviewers"] == [] for p in listed.values())  # read, and none yet
     assert str(clone / ".git") in fetched
 
 
@@ -673,10 +676,14 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
 
 
+def approved(card):  # each approver: whether a commit is dated after it, None when unknown
+    return {r["login"]: r["older"] for r in card["reviewers"] if r["state"] == "APPROVED"}
+
+
 def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(
         world, monkeypatch):
     world.prs = [exported(1, pr_requested_reviewers='["ana"]'),
-                 exported(4)]  # no ref of it in the clone
+                 exported(4, pr_requested_reviewers="null")]  # no ref of it in the clone
     world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet."),
                     event(1, "bo", detail="APPROVED", text=""),  # and cy's, before the commit
                     event(1, "cy", detail="APPROVED", text="", at="2000-01-01T00:00:00Z"),
@@ -686,24 +693,27 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
     world.board.clones.stale = dict  # its remote reached
     card, unchecked = (got := world.look())[1], got[4]
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
-    assert (card["approved"], unchecked["approved"]) == ({"bo": False, "cy": True}, {"bo": None})
+    assert [(r["login"], r["state"], r["asked"]) for r in card["reviewers"]] == [  # GitHub's list,
+        ("cy", "APPROVED", False), ("qs-review", "COMMENTED", False),  # bots too; asked again,
+        ("ana", "CHANGES_REQUESTED", True), ("bo", "APPROVED", False)]  # her request still shows
+    assert (approved(card), approved(unchecked)) == ({"bo": False, "cy": True}, {"bo": None})
     assert unchecked["why"] == "bo approved, version unchecked"  # as its tag says
     clones = world.board.clones
     clones.stale = lambda: {REPO: 0}  # out of reach: a push since may be missing from the clone
-    assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    assert approved(world.look()[1]) == {"bo": None, "cy": None}
     clones.stale = dict
     real = pr_git.git  # its history can't be read: cy's old approval is no more current for that
     for unread in ("log", "rev-list"):
         monkeypatch.setattr(pr_git, "git", lambda at, *a, unread=unread, **k:
                             None if a[0] == unread else real(at, *a, **k))
         clones._facts.clear()
-        assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+        assert approved(world.look()[1]) == {"bo": None, "cy": None}
     monkeypatch.setattr(pr_git, "git",  # read again once it can be, a while on, and only it
                         lambda at, *a, **k: None if a[0] == "merge-tree" else real(at, *a, **k))
-    assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    assert approved(world.look()[1]) == {"bo": None, "cy": None}
     clones._measured = dict.fromkeys(clones._measured, 0.0)
     card = world.look()[1]
-    assert (card["approved"], card["conflicts"]) == ({"bo": False, "cy": True}, False)
+    assert (approved(card), card["conflicts"]) == ({"bo": False, "cy": True}, False)
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):

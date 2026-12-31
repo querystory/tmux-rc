@@ -40,11 +40,10 @@ test("a line counts every kind of change, so one of docs alone is not nothing", 
 
 test("the line shows only what there is to weigh", () => {
   const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "mixed"]].map(([name, word]) => ({ name, word }));
-  assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
+  assert.deepEqual(chips({ review: {}, impact: { lines }, flags: ["Prompt changed"] }), [["More complex", "warn"], ["Can't be undone", "warn"], ["Prompt changed", ""]]);
   assert.deepEqual(chips({ impact: null, flags: [] }), []);
-  assert.deepEqual(chips({ impact: null, flags: [], approved: { ana: false, bo: true, cy: null } }), ["Approved by ana", "bo approved an earlier version", "cy approved, version unchecked"]);
   const more = [["Accessibility", "worse"], ["Security", "none"]].map(([name, word]) => ({ name, word }));
-  assert.deepEqual(chips({ impact: { lines: more }, flags: [] }), ["Accessibility: worse"]); // a row the review newly weighs
+  assert.deepEqual(chips({ impact: { lines: more }, flags: [] }), [["Accessibility: worse", ""]]); // a row the review newly weighs
 });
 
 test("the line says how long its head has run in integration, where one runs", () => {
@@ -292,10 +291,9 @@ test("what is outstanding before a merge: open threads, the latest findings by l
   assert.equal(outstanding(pr).at(-2)[1], "Copilot reviewed, but hasn't seen the latest commit");
   const clean = { state: "ready", why: "reviewed and clean", threads: 0, review: { qs: { behind: 0, fix: false, findings: [] }, copilot: null } };
   assert.deepEqual(issues(clean), []);
-  assert.deepEqual(outstanding(clean).map(([, said]) => said), ["No approval recorded", "ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
-  assert.deepEqual(outstanding({ ...clean, why: "approved by mara, ana", approved: { mara: false, ana: true } }).slice(0, 2).map(([, said]) => said), ["Approved by mara · ana approved an earlier version", "No unresolved threads"]); // who approved which version, said once
-  assert.equal(outstanding({ ...clean, approved: { mara: false, ana: true, bo: false, cy: null } })[0][1], "Approved by mara, bo · ana approved an earlier version · cy approved, version unchecked");
-  assert.deepEqual(issues({ ...clean, state: "call", why: "bo approved, version unchecked", approved: { bo: null } }), ["bo approved, version unchecked"]); // said once, and still outstanding
+  assert.deepEqual(outstanding(clean).map(([, said]) => said), ["ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
+  assert.equal(outstanding({ ...clean, why: "approved by mara, ana" })[0][1], "No unresolved threads"); // the reviewer list says who approved
+  assert.deepEqual(issues({ ...clean, state: "call", why: "bo approved, version unchecked" }), ["call: bo approved, version unchecked"]); // still outstanding
   assert.equal(outstanding({ ...clean, ci: "passed" }).at(-1)[1], "CI passed");
   assert.deepEqual(issues({ ...clean, state: "fix", why: "a CI check failed", ci: "failed" }), ["A CI check failed"]); // its why, said once
   assert.deepEqual(issues({ ...clean, state: "wait", why: "CI is still running", ci: "running" }), ["CI is still running"]);

@@ -26,18 +26,19 @@ const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreve
   LLM: { cheaper: "AI cost down", costlier: "AI cost up" }, Performance: { better: "Faster", worse: "Slower" } };
 const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More complex": "warn", "AI cost up": "warn", Slower: "warn", "Can't be undone": "warn" };
 const QUIET = ["none", "same", "unclear", "mixed"]; // says nothing either way
-// Who approved it, a tag each: {login: whether a commit is dated after it, null when unknown} (pull_requests.facts).
-// Never green: a commit written before an approval can be pushed after it, and the export doesn't say which was reviewed.
-const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
-const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, older]) => APPROVAL[older](who));
-// The same in one line, approvers of one version together, at the head of what is outstanding.
-const approval = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
-  const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
-  return who.length ? [say(who.join(", "))] : [];
-}).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
-export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => QUIET.includes(l.word) ? [] : WORDS[l.name]?.[l.word] || `${l.name}: ${l.word}`), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
+export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => QUIET.includes(l.word) ? [] : WORDS[l.name]?.[l.word] || `${l.name}: ${l.word}`), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []].map((c) => [c, TONE[c] || ""]);
 // How long its head has run in the daemon's integration checkout; nothing where none runs, or where its state says Not live already and no older head runs.
 export const liveChip = (p) => p.live == null ? "" : p.live ? `Live ${span(Date.now() / 1000 - p.live)}` : p.older ? "Live, older head" : p.state === "notlive" ? "" : "Not live";
+// GitHub's reviewer list (pull_requests.facts): each login, then its state's icon, coloured as GitHub does;
+// an approval green only for the latest version. An opened line says in words what an icon can't: an approval's version, a dismissal.
+// A review asked for again adds its circle.
+const MARK = { APPROVED: ["check", "Approved", "good"], CHANGES_REQUESTED: ["x", "Changes requested", "bad"], REQUESTED: ["circle", "Review requested", ""], DISMISSED: ["message", "Review dismissed", ""] };
+const mark = (licon, [icon, said, tone]) => `<i class="${tone}" role="img" aria-label="${said}" title="${said}">${licon(icon, 13)}</i>`;
+const reviewers = (p, licon) => (p.reviewers || []).map(({ login, state, older, asked }) => {
+  const [icon, said, tone] = MARK[state] || ["message", "Commented", ""], old = state === "APPROVED" && older !== false;
+  const note = old ? (older ? "earlier version" : "version unchecked") : state === "DISMISSED" ? "dismissed" : "";
+  return `<span class="pr-rv">${esc(login)}${mark(licon, [icon, old ? `${said}, ${note}` : said, old ? "" : tone])}${note ? `<small aria-hidden="true">${note}</small>` : ""}${asked && state !== "REQUESTED" ? mark(licon, MARK.REQUESTED) : ""}</span>`;
+}).join("");
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -64,22 +65,21 @@ export function plainPr({ href, open, text, state }, change, diffs) {
 // only the latest qs-review round's findings, and has no CI; asked of GitHub (pr_github.py) it is there.
 const CI = { passed: [false, "CI passed"], failed: [true, "A CI check failed"], running: [true, "CI is still running"], none: [false, "No CI checks on the latest commit"], unread: [false, "CI: couldn't be read"] };
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review, ci, changes = [], approved = {} }, words = {}) {
+export function outstanding({ state, why, threads, review, ci, changes = [] }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
   const round = !qs?.fix ? "qs-review clean" : fix.length ? `qs-review found ${fix.length} to fix (${levels})` : "qs-review's latest round isn't clean";
-  const lines = [[false, approval({ approved })],
-    threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
+  const lines = [threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
     ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     CI[ci] || [false, "CI: not in the export"]];
-  // Who approved it always leads, then the state's why, unless a line says it already (pull_requests.status words them alike;
-  // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
+  // The state's why first, unless a line below says it already (pull_requests.status words them alike;
+  // the reviewer list above says who approved): then that line is outstanding.
   const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
   if (said) said[0] ||= state !== "ready";
-  return why.startsWith("approved by ") || said ? lines : [lines[0], [state !== "ready", `${words[state] || state}: ${why}`], ...lines.slice(1)];
+  return why.startsWith("approved by ") || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {
@@ -88,7 +88,7 @@ function checks(p, words) {
   const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
   const found = (p.review.qs?.findings || []).map(finding).join(""); // under its round's line; a clean one is one line
   return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${/^qs-review[ ']/.test(said) ? found : ""}`).join("")}</div>`
-    : `<div class="pr-checks"><p class="muted">${esc(lines[0][1])}</p><p class="muted">${esc(lines.slice(1).map(([, said]) => said).join(" · "))}</p>${found}</div>`;
+    : `<div class="pr-checks"><p class="muted">${esc(lines.map(([, said]) => said).join(" · "))}</p>${found}</div>`;
 }
 
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
@@ -136,14 +136,14 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), its moves under what is outstanding once opened (`acts`, which then replace `from`), and Explain's box under them (`said`).
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
-    const sum = total(p.size), more = p.state || p.files, lv = liveChip(p), pills = [lv, ...chips(p)].filter(Boolean); // with neither, nothing to open: its title is GitHub's link
+    const sum = total(p.size), more = p.state || p.files, lv = liveChip(p); // with neither, nothing to open: its title is GitHub's link
     const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> ${more ? `<b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button>` : `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.title)}</b></a>`}</span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
-      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
-      ${pills.length ? `<span class="pr-chips">${pills.map((c) => c === lv ? `<span class="pr-live"></span>` : `<span class="${TONE[c] || ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
+      <span class="pr-meta">${own.pill ?? `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-wide pr-rvs">${reviewers(p, licon) || "—"}</span><span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
+      ${lv || chips(p).length || p.reviewers?.length ? `<span class="pr-chips">${reviewers(p, licon)}${lv ? `<span class="pr-live"></span>` : ""}${chips(p).map(([c, tone]) => `<span class="${tone}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen || !more) return row;
     const link = `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || own.said ? `<div class="pr-acts">${own.acts || ""}${own.said || ""}</div>` : ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${(p.fields || []).map(([name, said]) => `<p class="pr-field"><b>${esc(name)}</b>\n${esc(said)}</p>`).join("")}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body">${p.reviewers?.length ? `<p class="pr-rvs">${reviewers(p, licon)}</p>` : ""}${checks(p, words)}${own.acts || own.said ? `<div class="pr-acts">${own.acts || ""}${own.said || ""}</div>` : ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${(p.fields || []).map(([name, said]) => `<p class="pr-field"><b>${esc(name)}</b>\n${esc(said)}</p>`).join("")}${screens(p)}${files(p)}
       <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not known · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
