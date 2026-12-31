@@ -71,8 +71,8 @@ phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
 
-GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
-digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
+GitHub CLI (`gh`) is optional: signed in, it adds the state of your panes' pull requests
+(reviews, open threads, CI) and the digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
 
 ## What it does
 

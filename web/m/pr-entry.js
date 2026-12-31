@@ -46,9 +46,10 @@ export function plainPr({ href, text, state }, change, diffs) {
 // What stands between a PR and a clean merge, as [outstanding, said] lines: one source for the
 // list above its Merge, the button's look and what an override says. Null where the export knows
 // nothing of it. The export counts open threads but names only the latest qs-review round's
-// findings, and has no CI.
+// findings, and has no CI; asked of GitHub (pr_github.py) it is there.
+const CI = { passed: [false, "CI passed"], failed: [true, "A CI check failed"], running: [true, "CI is still running"], none: [false, "No CI checks on the latest commit"], unread: [false, "CI: couldn't be read"] };
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
+export function outstanding({ state, why, threads, review, ci, changes = [] }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
@@ -58,7 +59,7 @@ export function outstanding({ state, why, threads, review, changes = [] }, words
     ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
-    [false, "CI: not in the export"]];
+    CI[ci] || [false, "CI: not in the export"]];
   // The state's why first, unless a line below says it already (pull_requests.status words them alike).
   return lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
@@ -110,7 +111,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
     return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
-      <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
+      <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not known · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
   // anew makes another, and must not shut the file being read.

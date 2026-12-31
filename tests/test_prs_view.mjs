@@ -371,10 +371,21 @@ test("with anything outstanding, Merge anyway lists it above and sends what the 
       await p.route(/\/api\/prs(\?|$)/, async (route) => { // #409's own session is another pane than the one that lists it
         const response = await route.fetch(), json = await response.json();
         for (const pr of json.prs || []) if (pr.number === 409) pr.pane = "%9";
+          else if (pr.number === 398) Object.assign(pr, { people: [], why: "CI passed, no review", ci: "passed", review: { qs: null, copilot: null } }); // someone who works alone
+          else if (pr.number === 77) Object.assign(pr, { draft: false, why: "just pushed to", pushed: true });
         await route.fulfill({ response, json });
       });
     });
+    const alone = page.locator('[data-group="call"] article', { hasText: "#398" });
+    await alone.locator("[data-pr-open]").click();
+    assert.deepEqual(await alone.locator(".pr-acts button").filter({ hasText: /Merge|Ask/ }).allTextContents(), ["Merge anyway"]); // nobody to ask again
+    await alone.getByRole("button", { name: "Merge anyway" }).click();
+    assert.match(await page.textContent("#send-what"), /anyway: I have seen what is outstanding \(call: CI passed, no review\) and want it merged as it is/);
+    await page.click("#send-cancel");
     await page.click('.prs-view [data-group="more"] summary');
+    const pushed = page.locator(".prs-view article", { hasText: "#77" });
+    await pushed.locator("[data-pr-open]").click();
+    assert.equal(await pushed.getByRole("button", { name: /Merge/ }).count(), 0); // what is shown may be of another commit
     const line = page.locator(".prs-view article", { hasText: "#409" });
     await line.locator("[data-pr-open]").click();
     assert.match(await line.locator(".pr-checks.out").textContent(), /4 unresolved threads.*qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits/);

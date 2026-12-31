@@ -213,13 +213,17 @@ class Clones:
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
 
-    def landed(self, repo: str, base: str, number: int, since: float) -> bool:
+    def landed(self, repo: str, base: str, number: int, since: float,
+               tip: str | None = None) -> bool:
         """Whether a PR is on its base already, by what the clone fetched: a squash commit there
         whose subject ends "(#N)", or GitHub's head of the PR in it (never a branch of its name:
         a fork's is not this one's). Merged from anywhere, it is known here before the export
-        says so."""
+        says so. A head that is not the `tip` GitHub names, where it does, was pushed over: that
+        it is in the base says nothing of the PR."""
         ours, mark = (self._heads.get(repo) or {}).get(base), f"(#{number})"
         head = (self._pulls.get(repo) or {}).get(number)
+        if tip not in (None, head):
+            head = None
         if not ours:
             return False
         if (key := (repo, ours, number, head, since)) not in self._landed:

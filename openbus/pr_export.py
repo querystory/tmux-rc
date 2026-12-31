@@ -1,10 +1,10 @@
 """What GitHub says of the pull requests the page tracks, looked up in an export kept outside
-this daemon, so it costs no API quota: two CSV files a job writes, github_prs.csv (a row for each
-pull request) and activity.csv (a row for each review, comment and request). An exporter
-publishes each file whole, by writing it beside and renaming it over the old one (a bucket's
-upload is so already): a file read part-written could drop a later review. As a guard on top,
-github_prs.csv ends its last row with a newline (csv's own), and one that doesn't is read as
-half written.
+this daemon, so it costs no API quota (with none set, pr_github.py asks GitHub instead): two CSV
+files a job writes, github_prs.csv (a row for each pull request) and activity.csv (a row for
+each review, comment and request). An exporter publishes each file whole, by writing it beside
+and renaming it over the old one (a bucket's upload is so already): a file read part-written
+could drop a later review. As a guard on top, github_prs.csv ends its last row with a newline
+(csv's own), and one that doesn't is read as half written.
 
 TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
 looks at the page, for the titles the watcher puts on panes and every five minutes for the merge
@@ -119,6 +119,13 @@ def bot(login: str) -> bool:
     return login in BOTS or login.endswith("[bot]")
 
 
+def reviewed(who: str, said: str, at: str, text: str) -> dict:
+    """A review as the page weighs it (pull_requests.facts)."""
+    round_ = is_round(text)
+    return {"who": who, "said": said, "at": when(at), "round": round_,
+            "impact": round_ and impact(text), "fix": round_ and to_fix(text)}
+
+
 def when(stamp: str | None) -> float:
     return datetime.fromisoformat(stamp).timestamp() if stamp else 0.0
 
@@ -138,6 +145,10 @@ class Export:
     each repository's highest number, {repo: number}; `at` is when
     the files were written. `old` is whether a copy from before will do while a bucket can't be
     read: for a page that says its age, not for a report that would pass it off as today's."""
+
+    nudge = 300  # seconds between the merge nudge's looks
+    unread = "not in the export yet"  # why nothing is known of one a pane has
+    hidden = frozenset()  # it can't tell those of a repository it doesn't cover (pr_github.py)
 
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
@@ -187,9 +198,9 @@ class Export:
         return number <= self.newest.get(repo.lower(), number - 1)
 
     @property
-    def failed(self) -> bool:
-        """Whether what was read last is a copy from before."""
-        return bool(self._failed)
+    def failed(self) -> str:
+        """Why what was read last is a copy from before, if it is."""
+        return "the export can't be read" if self._failed else ""
 
     def _files(self, *names: str) -> tuple[Path, list[tuple]]:
         """The folder these files are in and each one's (when written, version)."""
@@ -424,10 +435,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             if not pr:
                 continue
             if r[event] == "reviewed":
-                round_ = is_round(r[text])
-                pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
-                                      "round": round_, "impact": round_ and impact(r[text]),
-                                      "fix": round_ and to_fix(r[text])})
+                pr["reviews"].append(reviewed(r[actor], r[detail], r[stamp], r[text]))
             elif r[event] == "review_commented":
                 if found := finding(r[text]):
                     pr["findings"].append({**found, "who": r[actor], "at": when(r[stamp]),

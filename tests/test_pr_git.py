@@ -129,6 +129,8 @@ def test_a_pr_has_landed_when_its_squash_or_its_head_is_on_the_base(clone):
     clone("update-ref", f"{pr_lines.REFS}11/head", "bed")  # a fork's PR from a branch named row
     clones.look(REPO)
     assert clones.landed(REPO, "main", 10, since)
+    assert not clones.landed(REPO, "main", 10, since, "f" * 40)  # pushed to since, as GitHub says
+    assert clones.landed(REPO, "main", 8, since, "f" * 40)  # its squash is there all the same
     assert not clones.landed(REPO, "main", 11, since)  # by its own head, not the name it shares
 
 
