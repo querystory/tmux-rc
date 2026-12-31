@@ -229,6 +229,7 @@ let machines = [], offline = ""; // the fleet's machines, this one first ([] alo
 const sending = new Map();
 const inFlight = (id, by) => { const n = (sending.get(id) || 0) + by; if (n) sending.set(id, n); else sending.delete(id); };
 let prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
+const composing = new Map(); // each message in flight: its box -> the pane it goes to. Only that box's Send spins.
 let streamedLayout = null;
 let eventsKey = null, latestCapture = "", fontSize = 13;
 // Answers tapped and not yet reflected, per pane (pane id -> { key, option, index, note }): the
@@ -608,7 +609,7 @@ function helpButton(button = document.createElement("button")) {
 helpButton($("need-head").lastChild);
 const catchShown = () => piledUp() || !!catchRun;
 const renderSidebar = setupSidebar({ bind: bindDraft, licon, helpButton, piledUp: catchShown, reconcile, place, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending, picking, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending, composing, picking, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -1260,18 +1261,19 @@ function useMaker(to) {
   text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
-// Picking one moves the page there, for every device, until that pane closes. Send waits for
-// the move (the chip names the pane it goes to till then), and only the latest pick lands, and
-// only on the visit it was made from. Resume, offered when that pane has closed and its
-// conversation is known, reopens it and answers the same way, with the pane it is in now.
-let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
+// Picking one moves the page there, for every device, until that pane closes. The chip names
+// the pick at once; Send waits for the move, and only the latest pick lands, and only on the
+// visit it was made from (a failed one puts the chip back). Resume, offered when that pane has
+// closed and its conversation is known, reopens it and answers the same way, with the pane it is in now.
+let moving = null, moveSave = Promise.resolve(), picks = 0; // saved in the order picked, as pins are; picks: how many so far
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
-// Only binding PUTs queue on moveSave: a lookup or Resume never holds up a pick behind it.
-async function moveTo(ask, failure, queued, keep = "") {
+// Only a pick's PUT (`key`, its pane) queues on moveSave: a lookup or Resume never holds up a pick behind it.
+async function moveTo(ask, failure, key, keep = "") {
   const out = $("viewer-out").href, folder = encodeURIComponent(viewerTo.folder), send = () => ask(folder);
-  const move = moving = queued ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
+  const move = moving = key ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
+  if (key) { move.key = key; picks++; text($("viewer-status"), ""); } // the chip's while it saves; a last "Sent" was the old pane's
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1281,11 +1283,11 @@ async function moveTo(ask, failure, queued, keep = "") {
   const said = `${failure}: ${failed.detail || failed.message}`;
   text($("viewer-status"), said); paintViewerForm();
   // A failed pick dropped what it replaced (Resume, or the wait for a starting agent): look again, keeping why it failed.
-  if (queued) moveTo((f) => makerOf(f), "Could not check where this page goes", false, said);
+  if (key) moveTo((f) => makerOf(f), "Could not check where this page goes", null, said);
 }
 $("viewer-move").onchange = () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
-  if (p && viewerTo?.folder) moveTo((folder) => request(`/api/scratch/${folder}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }), "Could not move the page", true);
+  if (p && viewerTo?.folder) moveTo((folder) => request(`/api/scratch/${folder}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }), "Could not move the page", viewerKey(p));
 };
 $("viewer-resume").onclick = () => {
   text($("viewer-status"), "Resuming its conversation…");
@@ -1309,6 +1311,7 @@ const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.bir
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
 const viewerWhy = (p) => {
   if (moving) return "Checking where this page goes…";
+  if (!p) return "Choose a pane in the To chip first.";
   if (sending.has(p.pane_id)) return "Still sending the last message…";
   if (p.secret) return "This pane is asking for a password: open it to answer.";
   const value = viewerDrafts.get(viewerKey(p)), segments = value.segments();
@@ -1316,13 +1319,16 @@ const viewerWhy = (p) => {
   return tooManyFiles(segments, value.max) || (!segments.length ? "Nothing to send yet." : "");
 };
 function paintViewerForm() {
-  const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
+  const shown = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
-  $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
-  $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
-  $("viewer-resume").hidden = !!p || !viewerTo.session;
+  // A pick still saving names the chip at once, and the pane it leaves hides meanwhile, so
+  // nothing is typed or opened there; a pick whose pane closed falls back to the saved one.
+  const pick = panes.find((q) => viewerKey(q) === moving?.key), p = (!pick || pick === shown) && shown, chip = pick || p;
+  html($("viewer-move"), (chip ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === chip).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  $("viewer-move").value = chip ? viewerKey(chip) : ""; paintMove();
+  $("viewer-to").hidden = !p; block($("viewer-send"), viewerWhy(p), !!p && (!!moving?.sends || composing.has(viewerDrafts.get(viewerKey(p)))));
+  $("viewer-resume").hidden = !!chip || !viewerTo.session;
   if (p) viewerTo.lost = null; // seen: its closing is asked about
   else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo((folder) => makerOf(folder), "Could not check where this page goes"); } // it closed (a transcript search can take a minute: findMaker): who has the page now, or Resume
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
@@ -1333,7 +1339,6 @@ function paintViewerForm() {
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", `Message ${paneWhere(p)}`); // the chip above names it
   $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
   editor.contentEditable = String(!p.secret); // a password goes in the pane's own field, never here
-  $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p)));
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
@@ -1348,13 +1353,13 @@ $("viewer-quote").onclick = () => {
 $("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
-  const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
+  const p = viewerPane(), why = viewerWhy(p);
   if (why) return text($("viewer-status"), why);
   // The pane the To chip names is open (viewerPane): it goes there, with nothing asked first.
-  const to = viewerTo, value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
-  // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
-  // failure wherever the box shows the draft put back.
-  if (sent ? viewer.open && viewerTo === to : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length || value.loading ? "" : "Sent");
+  const to = viewerTo, picked = picks, value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  // "Sent" only on the visit it was sent from, with no other pane picked since, and not over a
+  // next draft typed meanwhile; a failure wherever the box shows the draft put back.
+  if (sent ? viewer.open && viewerTo === to && picks === picked : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length || value.loading ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2366,7 +2371,7 @@ function updateComposer() {
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
   const gone = paneGone(active) && holdsDraft(value), said = $("draft-status").textContent === GONE;
   if (gone || said) text($("draft-status"), gone ? GONE : "Draft");
-  block($("send"), sendWhy());
+  block($("send"), sendWhy(), composing.get($("secret").hidden ? draft() : $("secret")) === active); // the box shown; the password field is every pane's
   block($("attach"), sendBlock({ sending, pane: active }));
   const why = sendBlock({ sending, pane: active, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
@@ -2589,7 +2594,7 @@ async function compose(id, value, birth, fields = {}) {
   else value.replace([]);
   let asked = false; // until then no key can have gone
   const to = sentTo(id);
-  inFlight(id, 1);
+  inFlight(id, 1); composing.set(value, id);
   try {
     if (!warnedTo || warnedTo === id) notice();
     render(); // inside the try, as sendKeys
@@ -2630,7 +2635,7 @@ async function compose(id, value, birth, fields = {}) {
       warn(id, to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
-  } finally { inFlight(id, -1); render(); }
+  } finally { inFlight(id, -1); composing.delete(value); render(); }
 }
 $("reply-form").onsubmit = (event) => {
   event.preventDefault();

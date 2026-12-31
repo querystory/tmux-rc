@@ -300,7 +300,7 @@ export function setupSidebar(ctx) {
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
     if (!form.contains(draft().editor)) form.prepend(draft().editor);
     const segments = draft().segments();
-    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending, pane: p.pane_id, loading: !!draft()?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, draft().max) }));
+    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending, pane: p.pane_id, loading: !!draft()?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, draft().max) }), ctx.composing.has(draft()));
   }
   // On a phone, or at a password prompt, Reply opens the pane: its composer sits above the
   // keyboard (and at a password prompt is the password field), scrolled to the question.

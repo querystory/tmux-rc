@@ -560,6 +560,7 @@ const leavePane = [null, "summary", { mode: "replace" }];
 
 function app({
   panes = [], launched = { id: active }, status = 200, typed = message,
+  onRequest,
 } = {}) {
   let segments = typed;
   const draft = {
@@ -575,6 +576,7 @@ function app({
   const button = () => ({
     dataset: {},
     setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name] ?? null; },
   });
   const keyButtons = [button(), button()];
   const nodes = {
@@ -583,16 +585,17 @@ function app({
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
-  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [];
+  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [], spins = [];
   const request = async (url, { method = "GET", body } = {}) => {
-    requests.push({ url, method, body });
+    requests.push({ url, method, body }); onRequest?.();
+    spins.push(nodes.send["aria-busy"]); // Send's look while it is in flight
     if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
     return { ok: true };
   };
   const context = {
     ...paneBindings, active, panes, launched, booted: true, machines: [],
     STALE, UNTAKEN, inputQueue,
-    block, sendBlock, draftForm, tooManyFiles, warnedTo: null,
+    composing: new Map(), block, sendBlock, draftForm, tooManyFiles, warnedTo: null,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -610,7 +613,7 @@ function app({
   };
   runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
   return {
-    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements,
+    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements, spins,
   };
 }
 
@@ -659,6 +662,28 @@ test("Reply form sends a launch missing from state", async () => {
   assertComposeRequest(requests, "/api/panes/%257/compose");
   assert.equal(draft.segments().length, 0);
   assert.equal(nodes["draft-status"].textContent, "Sent");
+});
+
+test("Send spins for its own message in flight, not for a terminal key", async () => {
+  const { context, draft, spins } = app();
+  await context.sendKeys(keys);
+  await context.compose(active, draft);
+  await context.compose(other, draft); // sent to another pane: this one's Send stays quiet
+  await context.compose(active, { segments: () => message, replace() {} }); // from another box
+  assert.deepEqual(spins, ["false", "true", "false", "false"]);
+});
+
+test("A password's Send spins on its own pane, not another pane's password prompt", async () => {
+  let own;
+  const { context, nodes, spins } = app({
+    panes: [{ pane_id: active, secret: true }, { pane_id: other, secret: true }], // one field
+    onRequest: () => {
+      own = nodes.send["aria-busy"]; context.active = other; context.updateComposer();
+    },
+  });
+  nodes.secret.value = "seed-tray";
+  await context.compose(active, nodes.secret);
+  assert.deepEqual([own, ...spins], ["true", "false"]);
 });
 
 test("Reply form refuses a missing pane", async () => {
