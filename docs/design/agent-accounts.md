@@ -83,12 +83,13 @@ alike; see [sidebar.md](sidebar.md).
   sessions do not is worth seeing at a glance; a default every session shares is not.
 - **Usage strip:** one card per window (plan-usage.md) in one row that swipes, most urgent
   first (full soonest, then the highest pace at the reset). Each card names its account by
-  the rows' chip, then the window ("● Work · 7d") on its own short line, rather than a chip in
+  the rows' chip, then the window in words ("● Work · Weekly") on its own short line, rather than a chip in
   a meter's corner. On a real
   phone, a chip under every bar gauge read as noise, and a heading per account over a grid
   made the strip two thirds of the screen. A name in the window's title was tried first: it
   was truncated first and read as part of the window ("7d QSI"). The card's line has room for
-  both, and it never truncates.
+  both, and it never truncates. The window is spelled out because the lead card switches
+  between an account's windows: "5h" at 99% leading the strip was read as the weekly quota.
 - **Dashboard Plan usage:** wide, every meter on one line, grouped per account with one thin
   divider between groups. Each group is headed by its chip, flush left over its first meter,
   with the details (who, plan, dir, panes) in its tooltip, and Codex gets a chip like the
