@@ -262,7 +262,8 @@ def install() -> None:
             writers=lambda _pattern, due: {n: demo.SCRATCH_WRITERS[n] for n in due
                                            if n in demo.SCRATCH_WRITERS},
             get_many=lambda ids: {e["session_id"]: e for e in demo.SCRATCH_WRITERS.values()
-                                  if e["session_id"] in ids}, reconcile=lambda: None)
+                                  if e["session_id"] in ids}, reconcile=lambda: None,
+            roots=lambda _ids: {})  # none of them a subagent's
         server.scratch_sidecars.browser = lambda: None  # thumbnails are seeded, never shot
         live.running_pane = lambda entry, _watcher: entry.get("running", {}).get("tmux_pane")
     live.enabled = lambda: True
