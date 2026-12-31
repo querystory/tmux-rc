@@ -9,6 +9,7 @@ import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
 import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
+import "/ago.js"; // globalThis.ago, shared with the gallery
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
@@ -1004,21 +1005,21 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; text($("viewer-when"), ""); paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
   if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
-  viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
+  viewerVersion = viewerWhen = null; text($("viewer-when"), ""); paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
 const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo) findMaker(src); };
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
-let viewerVersion = null;
+let viewerVersion = null, viewerWhen = null; // and when its files changed last, both of the page shown
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
@@ -1046,10 +1047,12 @@ async function checkUpdate() {
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
-  if (!version) return; // no answer
-  paintPublish(answer);
-  if (!$("viewer-reload").hidden) return; // an update already shown
-  if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
+  if (version) { // else no answer
+    paintPublish(answer);
+    if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else [viewerVersion, viewerWhen] = [version, answer.updated];
+  }
+  // The page shown's age, as its gallery card says it, counting on while an update waits or no answer comes (an old daemon's says none).
+  if (frame.loads < 2) text($("viewer-when"), Number.isFinite(viewerWhen) ? `Updated ${ago(viewerWhen)}` : "");
 }
 setInterval(checkUpdate, 5000);
 // The viewer's Publish, where the host publishes (the answer's `publishing`): the gallery's own
