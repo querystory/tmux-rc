@@ -1,0 +1,23 @@
+{
+  "description": "Invented Freehand setup picker at phone width under its welcome banner: a heading row sits above a two-sentence wrapped intro paragraph ending with a semicolon note, followed by arrow-driven options. Without heading-row guidance the model quotes the mid-paragraph clause, which fails picker_read()'s row anchor and omits question.picker so tapping any row on the phone fails with \"Can't select that row\". Quoting the heading row grounds question.picker. Fictional screen (tmux-rc, 2026-12-08).",
+  "current_command": "freehand",
+  "capture": "\n  Give the model a freehand!\n  ⣠⠴⠚⣇⣠⠤⠖⠒⠂\n   ⡴⢋⡇        atlas-pro · medium\n   ⢧⡼         ~/orchard-notes\n\n Set up Freehand\n Nothing to authenticate uploads with yet. Pick how\n releases are reached; /login brings this list back.\n\n ❯ Continue with OIDC\n     federated token; opens the browser\n   Paste a signing key\n     kept in keys.json, never shown\n   Use a hardware token\n     requires a connected security key\n   Another provider: Vault, KMS, GPG…\n     paste its endpoint; or a local agent\n\n ↑↓ move · enter select · esc cancel\n",
+  "expected": {
+    "tool": "freehand",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 0,
+      "picker": true,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      }
+    },
+    "headline": "Setting up Freehand authentication"
+  }
+}
