@@ -352,7 +352,7 @@ async def main():
         fold = "[innerHeight, document.getElementById('app').getBoundingClientRect().height]"
         await d.cdp.call("Emulation.setDeviceMetricsOverride", d.ui, width=D.WIDTH, height=500,
                          deviceScaleFactor=1, mobile=False)
-        await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"),
+        await d.run([{"do": "type", "ref": await at(d, "field", "Search sessions"),
                       "text": "lint"}])
         assert await d._run(d.ui, fold) == [500, 500]
         await click(d, 'link "lint autofix', "(below)")
@@ -384,7 +384,7 @@ async def main():
         await d._run(d.ui, '''document.getElementById("search").addEventListener("blur", () => {
             document.getElementById("dash-nav").ariaLabel = "Delete all"; }, { once: true })''')
         await stops(d, "just changed",
-                    {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
+                    {"do": "type", "ref": await at(d, "field", "Search sessions"), "text": "x"},
                     {"do": "click", "ref": await at(d, 'link "Dashboard"')})
         await d._run(d.ui, 'document.getElementById("dash-nav").ariaLabel = "Dashboard"')
         row = await at(d, 'link "Dashboard"')
