@@ -145,6 +145,9 @@ or a triage batch), and when it is spent the run goes to the human gate with wha
   also edit files and run the repo's lint and tests (Codex: `workspace-write`), and are
   denied `git commit`, `git push`, `git reset`, `git checkout` and `gh`. Commit, push,
   comment and resolve are code, after the verify gate.
+- **Only known people are heard.** Anyone can comment on a public repository's PR, so a
+  thread reaches the model only if Copilot or an owner, member or collaborator started it,
+  without anyone else's comments. The rest wait for a person.
 - **Worktree only.** The loop works in the PR branch's own worktree, never in a checkout
   someone runs from (on tmux-rc, the live root). It refuses a dirty one rather than mixing
   its edits with a person's.

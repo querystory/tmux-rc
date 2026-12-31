@@ -165,3 +165,32 @@ def test_under_systemd_the_server_gets_its_own_scope(monkeypatch, which, scoped)
     monkeypatch.setattr(T, "_run", lambda args, prefix=None, env=None: calls.append(prefix) or "%1")
     assert T.new_session("s", "/tmp", env={}) == "%1"
     assert calls == [[which, "--user", "--scope", "--quiet", "--collect"] if scoped else []]
+
+
+def test_a_folder_or_title_is_text_to_tmux(sock, audits, tmp_path):
+    """tmux runs `#(...)` in a name or directory it is given, and drops #{...}."""
+    ran = tmp_path / "ran"
+    folder = tmp_path / "#(touch ran)#{x};"
+    folder.mkdir()
+    name = f"#(touch {ran})#{{x}};"
+    first = T.new_session("a#(touch b)", str(folder), "sleep 30", window=name)
+    second = T.new_window(_fmt(first, "#{session_name}"), name, "sleep 30", str(folder))
+    for pane in (first, second):
+        until(lambda p=pane: _fmt(p, "#{pane_current_path}") == str(folder),
+              lambda p=pane: _fmt(p, "#{pane_current_path}"))
+        assert _fmt(pane, "#{window_name}") == name
+    assert _fmt(first, "#{session_name}") == "a#(touch b)"
+    assert T.respawn(second, "sleep 31", str(folder), T._run(
+        ["display-message", "-p", "-t", second, "#{pane_pid}"]).strip())
+    until(lambda: _fmt(second, "#{pane_current_path}") == str(folder),
+          lambda: _fmt(second, "#{pane_current_path}"))
+    assert not ran.exists()
+
+
+def test_typed_text_that_looks_like_an_option_is_typed(sock, audits, tmp_path):
+    pane = T.new_session("typed", str(tmp_path), "cat")
+    until(lambda: _fmt(pane, "#{pane_current_command}") == "cat", lambda: None)
+    for text in ("-R", "-hello"):
+        T.send_keys(pane, text, literal=True, enter=True)
+    until(lambda: {"-R", "-hello"} <= set(T._run(["capture-pane", "-p", "-t", pane]).split()),
+          lambda: T._run(["capture-pane", "-p", "-t", pane]))
