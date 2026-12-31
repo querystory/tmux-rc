@@ -109,7 +109,7 @@ The one box finds sessions (stopped ones too), pull requests and scratch pages, 
 the query, and lists them together: a box per page meant knowing what kind of thing it was first.
 Every phone screen but a pane leads with it; typed off the list, it goes there, and Back returns.
 It is no filter: it looks past them all, lists only what it finds, and Needs you keeps its count.
-Two of each kind lead, each under a heading with its count, and the sessions follow: a common word
+Two of each kind lead (archived pages apart), each under a heading with its count, and the sessions follow: a common word
 is in dozens of sessions, and whatever came after them was never seen. The heading opens its page
 narrowed to all it found, so Select all never takes a row out of sight.
 

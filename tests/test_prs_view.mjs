@@ -301,6 +301,10 @@ test("a heading over what the search found opens its page on just that, to selec
         await page.click("#clear-search");
       }
       await gallery.locator("#count", { hasText: all }).waitFor();
+      await open(words, "Archived scratch"); // the other shelf, on the same pages
+      await gallery.locator("h1", { hasText: "Archived" }).waitFor({ state: "attached" });
+      await gallery.locator("article[hidden]").first().waitFor({ state: "attached" });
+      assert.deepEqual(await cards.evaluateAll((all) => all.map((a) => a.dataset.name).sort()), names.sort());
     }
   } finally { await demo.close(); }
 });

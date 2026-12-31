@@ -472,7 +472,7 @@ function route() {
   // Back, a push or Safari's swipe off it closes the viewer.
   const opening = page === "scratch" && scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
-  if (page !== "scratch") scratchFrom = null; // and its pane filter
+  if (page !== "scratch") scratchFrom = ""; // and its pane filter
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -635,13 +635,14 @@ function renderList() {
 // What the one search finds beside the open panes, over them in either layout, whatever the filters
 // say: they are about panes. Two of a kind, so all are in sight; its heading opens the rest (docs/design/sidebar.md, "One search").
 let everyPage = null, lookingIn = false; // every scratch page, read as each search starts
+const shelved = (p) => p.key.startsWith(".archive/");
 const readPages = () => request("/api/scratch").catch(() => everyPage || []).then((pages) => { everyPage = pages; showMoves(renderList)(); });
 function renderFound(query, sessions) {
   const scratch = !!query && !$("scratch-nav").hidden, found = prs.hits(query);
   if (scratch && !lookingIn) readPages();
   lookingIn = scratch;
   const pages = (scratch && everyPage || []).filter((p) => hasWords(p.words, query)).map((p) => ({ key: p.href, row: scratchRow(p, licon("images")) }));
-  const rows = (query ? [["Pull requests", "prs", found || []], ["Scratch", "scratch", pages], ["Stopped sessions", "stale", stale.hits()], ["Idle for days", "stale", [], stale.idle()], ["Sessions", "", [], sessions]] : [])
+  const rows = (query ? [["Pull requests", "prs", found || []], ["Scratch", "scratch", pages.filter((p) => !shelved(p))], ["Archived scratch", "scratch", pages.filter(shelved)], ["Stopped sessions", "stale", stale.hits()], ["Idle for days", "stale", [], stale.idle()], ["Sessions", "", [], sessions]] : [])
     .flatMap(([heading, to, hits, n = hits.length]) => n ? [{ heading, to, n }, ...hits.slice(0, 2)] : []);
   reconcile($("found"), rows, (r) => r.heading || r.key || r.url, (r) => document.createElement(r.heading ? "h2" : r.row ? "div" : "article"), (node, r) =>
     r.heading ? html(node, r.to ? `<button type="button" data-to="${r.to}">${r.heading} · ${r.n}${licon("chevron", 14)}</button>` : `${r.heading} · ${r.n}`) : r.row ? html(node, r.row) : prEntries.paint(node, r, "found", { from: prs.merge(r), acts: prs.below(r) }));
@@ -649,8 +650,9 @@ function renderFound(query, sessions) {
 }
 // A heading opens its page, narrowed to what was found, to select among it.
 $("found").onclick = (e) => {
-  const { read, to } = e.target.closest("[data-read], [data-to]")?.dataset || {};
-  if (to === "stale") stale.show(e.target.closest("h2").textContent.startsWith("Idle") ? "idle" : "stopped");
+  const { read, to } = e.target.closest("[data-read], [data-to]")?.dataset || {}, is = (what) => e.target.closest("h2").textContent.startsWith(what);
+  if (to === "stale") stale.show(is("Idle") ? "idle" : "stopped");
+  if (to === "scratch") scratchFrame.src = `/scratch/${scratchFrom = is("Archived") ? "?archived" : ""}`; // whichever shelf it was left on
   if (read || to) openPage(to || "stale");
   if (read) stale.read(read);
 };
@@ -1006,10 +1008,10 @@ async function scratchAct(action, names) {
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
 }
-// The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
-let scratchFrom = null;
+// What it shows (scratch.html): a pane's pages (?pane=), opened from its Links, the archive (?archived), or all.
+let scratchFrom = "";
 function scratchPage() {
-  const src = scratchFrom ? `/scratch/?pane=${encodeURIComponent(scratchFrom)}` : "/scratch/";
+  const src = `/scratch/${scratchFrom}`;
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
   tellScratch();
   return cardView("Scratch", scratchFrame);
@@ -1660,7 +1662,7 @@ function renderRichContent(pane) {
 }
 
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
-$("more-pages").onclick = () => { scratchFrom = active; $("search").value = ""; openPage("scratch"); };
+$("more-pages").onclick = () => { scratchFrom = `?pane=${encodeURIComponent(active)}`; $("search").value = ""; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
 // Merge, on a PR in a pane's overview, asks the agent you are with, and no other.
 for (const id of ["link-section", "found"]) $(id).addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"), of = id === "found" ? node?._pr.pane : active; const here = panes.find((p) => p.pane_id === of && AGENT_TOOLS.has(p.tool)); if (node) prs.ask(node._pr, here, id !== "found" && !!here, e.target.closest("[data-act]")); });
@@ -3597,7 +3599,7 @@ function scratchNews(news = []) {
   const fresh = newsAt === null ? [] : news.filter((n) => n.at > newsAt);
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
-  const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
+  const gallery = () => { viewer.close(); scratchFrom = ""; openLink("#view=scratch"); }; // all of it, out of any page
   const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
