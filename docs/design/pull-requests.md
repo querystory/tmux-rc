@@ -17,8 +17,8 @@ the user's pick, kept on the device). The rest are behind one folded line that c
 first, so nothing done is out of sight as a number. That rule is one function (`place`), as it
 is the part most likely to change.
 
-A search looks through all of them, the folded ones too, as a number is what people have in hand
-and it may be on any. It searches what the panes brought here, not GitHub.
+The app's one search ([sidebar.md](sidebar.md)) looks through all of them, the folded ones too, as a
+number is what people have in hand. It searches what the panes brought here, not GitHub.
 
 Each is one line that compares at a glance: lines added and removed and how long it has waited.
 A tap opens it on its one move and its session. The move drafts a line for the session, and only

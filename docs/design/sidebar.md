@@ -88,23 +88,30 @@ one setting with the phone's Settings. The filters live in the URL as comma list
 (`filter=working,finished`, `acct=`, `q=`), so a link or Back restores them and an old
 single-value link still reads (as do the old names, `running` and `recent`).
 
-Panes that need you are the one thing a filter must not hide: an account or search filter
+Panes that need you are the one thing a filter must not hide: an account filter
 once left "Nothing needs your attention" on screen while another account's pane was asking.
 So whenever State is All or includes Needs you, every pane that needs you shows in its
-section, and those the account or search filter leaves out are dimmed and marked "outside
+section, and those the account filter leaves out are dimmed and marked "outside
 filter", so the filter still reads as honest. Picking only Working (say) is an explicit
 choice, so nothing is forced in then. Settings › Appearance can turn it off. An empty list
 says what was filtered ("No Personal panes need you") and, if panes it hides need you, offers
 them ("5 panes on other accounts need you · Show").
 
 The phone has the same filter button beside its search, opening the menu as a bottom sheet
-with State, Account, Sort by and Clear all. It used to have a sideways-scrolling row of every
-account under search, which hid the one that was on: a list of one account's panes showed no
-sign of being filtered. Then the active filters' chips sat under search, but with the tab bar
-and the plan meters that was a third band of chrome over the list. Now nothing sits under
-search: the button's count and tint say a filter is on, and a narrowed list ends with
-"8 Codex panes of 47 · Show all", which clears the state and account filters. The phone's
-dashboard, which has no search row, still names the account filter under its header.
+with State, Account, Sort by and Clear all. Nothing sits under search there, as chips were a third
+band of chrome over the list: the button's count and tint say a filter is on, and a narrowed list
+ends with "8 Codex panes of 47 · Show all", which clears the state and account filters. The phone's
+dashboard, whose list the filter narrows too, names the filters under its header.
+
+### One search
+
+The one box finds sessions (stopped ones too), pull requests and scratch pages, by every word of
+the query, and lists them together: a box per page meant knowing what kind of thing it was first.
+Every phone screen but a pane leads with it; typed off the list, it goes there, and Back returns.
+It is no filter: it looks past them all, lists only what it finds, and Needs you keeps its count.
+Two of each kind lead (archived pages apart), each under a heading with its count, and the sessions follow: a common word
+is in dozens of sessions, and whatever came after them was never seen. The heading opens its page
+narrowed to all it found, so Select all never takes a row out of sight.
 
 ## Pinned sessions
 

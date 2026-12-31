@@ -61,6 +61,7 @@ test("sidebar finds accumulated PRs after the number disappears from visible tex
     assert.equal(matchesSearch(pane, query), true, query);
   }
   assert.equal(matchesSearch(pane, "4956"), false);
+  assert.equal(matchesSearch({ ...pane, stale: { cwd: "/work/docs", verdict: { about: "Tidying links" } } }, "links docs"), true); // an old one, by folder and what it did
   assert.equal(matchesSearch({ ...pane, prs: [] }, "4955"), false);
 });
 

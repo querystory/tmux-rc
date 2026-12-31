@@ -17,7 +17,7 @@ nothing reaches Quota blocked or the Idle list.
 
 <p align="center">
   <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line solid at 100% and its Claude & GPT pool dotted under it, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, may fill ~Fri 3:36 AM, above its reset, Sun 10:30 PM" width="280">
-  <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
+  <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
 </p>
 
 <p align="center"><em>The real UI over an invented fleet (<code>make screenshots</code>).</em></p>
@@ -103,7 +103,7 @@ whether or not anyone has typed into it this month, and one day the dashboard sa
 **Memory is tight**. You have forty idle sessions and no idea which ones still matter.
 
 **Old sessions** opens from that warning, or from the row that heads the session list once
-some sessions have sat for a week. It has two tabs under one search box.
+some sessions have sat for a week. It has two tabs.
 
 **Idle** lists the sessions with no work, sub-agents, input or messages for days. Each row
 has the folder, how long it has been idle, the memory it holds, one line on where it

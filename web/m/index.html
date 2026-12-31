@@ -122,12 +122,13 @@
   <div id="app">
     <header class="app-header">
       <!-- A phone's list screen is Gmail's: one pill, ☰ (the drawer, its dot the live status),
-           search and the filter button; New session floats over the list (style.css). The
-           dashboard shows the brand instead of search; a pane has no header (its Back heads #heading). -->
+           search and the filter button; New session floats over the list (style.css). A page puts
+           Back in the ☰'s place; a pane has no header (its Back heads #heading). -->
       <button id="menu-open" class="icon-button" aria-label="Menu" title="Menu" aria-haspopup="dialog" aria-controls="drawer"></button>
+      <button id="page-back" class="icon-button" aria-label="Back" title="Back" hidden></button>
       <a id="brand" href="/m" aria-label="tmux-rc sessions"><img src="/icon.svg" alt="" width="28" height="28"><span>tmux-rc</span></a>
       <!-- Search and the list's filter button (sidebar.js adds it, in both layouts) share a row. -->
-      <div id="find"><div class="search" role="search"><span id="search-icon"></span><input id="search" type="search" placeholder="Find a session or pane" aria-label="Find a session or pane" autocomplete="off"><button id="clear-search" class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden></button></div></div>
+      <div id="find"><div class="search" role="search"><span id="search-icon"></span><input id="search" type="search" placeholder="Search sessions, PRs, scratch" aria-label="Search sessions, pull requests and scratch pages" autocomplete="off"><button id="clear-search" class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden></button></div></div>
       <button id="new-window" class="icon-button fab" aria-label="New session" title="New session" disabled></button>
       <!-- Settings: the wide sidebar's row; a phone opens it from the drawer. -->
       <button id="settings-open" class="icon-button" aria-label="Settings" title="Settings"></button>
@@ -151,6 +152,7 @@
       <div id="sb-sticky"><div id="sb-sess" class="sb-only"><b>Sessions</b></div></div>
       <button type="button" id="restore" hidden></button><button type="button" id="stale" hidden></button><button type="button" id="side-by-side" hidden></button>
       <a id="nudge" class="nudge" href="#view=prs" hidden></a>
+      <div id="found" class="pr-in"></div>
       <div id="pane-list"></div>
       <div id="side-list" class="sb-only"></div>
       <p id="empty" class="empty" role="status">Loading sessions...</p><button type="button" id="empty-needs" class="empty-needs" hidden></button><button type="button" id="empty-history" class="empty-needs" hidden>Search previous sessions</button><button id="list-start" class="primary start-session" hidden>Start a tmux session</button>

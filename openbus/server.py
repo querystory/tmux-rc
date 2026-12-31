@@ -3529,6 +3529,22 @@ if _scratch_dir:
             return idx.listing(archived=archived)
         return scratch.listing(Path(_scratch_dir), archived=archived)
 
+    def _shelf() -> list[dict]:
+        with suppress(PermissionError):  # `.archive` is no folder of ours: nothing is archived
+            return _scratch_listing(archived=True)
+        return []
+
+    @app.get("/api/scratch")
+    def scratch_pages() -> list[dict]:
+        """Every page, the archived ones last, for the app's search. Who made each,
+        and whether it stopped, is as the gallery was last drawn: finding that takes seconds,
+        which no search waits for."""
+        makers = _gallery.get("makers", ({}, {}))
+        return [p for listed, made, under in zip(
+                    (_scratch_listing(), _shelf()), makers, ("", f"{scratch_markdown.ARCHIVE}/"),
+                    strict=True)
+                for p in scratch.searched([i | made.get(i["name"], {}) for i in listed], under)]
+
     # The gallery as last drawn, kept so a visit never waits seconds for who made each page,
     # and saved, so the first visit after a restart doesn't wait for the first draw either.
     _saved = accounts.store_path().with_name("scratch-gallery.json")
@@ -3546,12 +3562,17 @@ if _scratch_dir:
                                           _gallery.get("panes", ())), booted)
                 if _gallery.get("key") == key:
                     return
-                page = scratch.page(Path(_scratch_dir), *_who(), partial(_sidecars, describe=False),
-                                    _docs(), publishing=scratch_publish.configured(),
-                                    listed=listed, seen="LISTING_TAG")
+                states, profiles, style, pane_of = _who()
+                scratch.resolve(shelf := _shelf(), states, profiles, pane_of)
+                page = scratch.page(Path(_scratch_dir), states, profiles, style, pane_of,
+                                    partial(_sidecars, describe=False), _docs(),
+                                    publishing=scratch_publish.configured(), listed=listed,
+                                    seen="LISTING_TAG")
                 seen = str(hash(page))
                 drawn = (f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)), seen)
-                _gallery.update(key=key, panes={i["pane"] for i in listed}, drawn=drawn)
+                _gallery.update(key=key, panes={i["pane"] for i in listed}, drawn=drawn,
+                                makers=[{i["name"]: {k: i[k] for k in ("who", "where", "state")}
+                                         for i in of} for of in (listed, shelf)])
                 scratch.save(_saved, {_scratch_dir: {"drawn": drawn, "uid": tmux.server_uid()}})
         except Exception:  # served all the same: the next check draws it
             logger.warning("drawing the scratch gallery failed", exc_info=True)
