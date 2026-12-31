@@ -874,6 +874,7 @@ dialog.beside, #voice-dialog.beside { position: fixed; inset: 0 auto 0 var(--sid
    shared. At three, Plan usage takes the second row whole, as a short strip of meters; at
    two, the four cards are 2 + 2; on a phone, one column. Three fit from 3 × 320 + 2 × 16. */
 #landing-main { container: dash / inline-size; }
+#landing-main.finding > :not(#dash-find), #landing-main:not(.finding) > #dash-find { display: none; } /* a search shows its matches alone (app.js renderFinds) */
 #landing-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 320px), calc((100% - 32px) / 3)), 1fr)); gap: 16px; margin-top: 16px; }
 #landing-cards .atlas-panel { height: 100%; margin-top: 0; }
 @container dash (min-width: 992px) { #usage-panel { grid-column: 1 / -1; } #digest-card[hidden] ~ #usage-panel { grid-column: auto; } }
@@ -1127,7 +1128,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   #app .fab[aria-label]::after { content: attr(aria-label); max-width: 9em; overflow: hidden; white-space: nowrap; transition: max-width .2s, margin .2s; }
   #app .fab.folded { gap: 0; }
   #app .fab.folded::after { max-width: 0; }
-  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, .app-header:has(> #find[hidden])) #new-window { display: none; }
+  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, #app.on-landing) #new-window { display: none; }
   :is(#sessions, #landing:has(.fab)) { padding-bottom: calc(var(--bar-room) + 68px); } /* the last row scrolls clear of it */
 }
 
@@ -1965,7 +1966,8 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(.pr-group[open] > summary, .pr-file[open] > summary, .pr-in .pr-row:has([aria-expanded="true"]) .pr-do)::after { transform: translateY(2px) rotate(-135deg); }
 .landing-inner .pr-group h3 { margin: 0; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .pr-head, .pr-wide { display: none; }
-:is(.prs-view, .link-group) .pr-entry { border-top: 1px solid var(--line); }
+:is(.prs-view, .link-group, #dash-find) .pr-entry { border-top: 1px solid var(--line); }
+#dash-find > .pr-entry { padding-inline: 16px; }
 .pr-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px 10px; align-items: center; min-height: 54px; padding: 7px 0; }
 .pr-row .pr-name { display: block; color: var(--fg); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-row .pr-name:has([aria-expanded="true"]) { white-space: normal; }

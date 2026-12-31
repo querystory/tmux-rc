@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
-const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`); export const plainClick = () => true;"');
+const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', JSON.stringify(new URL("../web/m/pane-model.js", import.meta.url).href));
 const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, liveChip, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues } = await import(entry);
 const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
@@ -54,7 +54,7 @@ test("the line says how long its head has run in integration, where one runs", (
 
 test("a diff is text, and says what it leaves out", () => {
   const html = diffLines({ lines: ["@@ -1 +1 @@", "-<b>a", "+b"], more: 7 });
-  assert.match(html, /<span class="diff-del">-&lt;b>a<\/span><span class="diff-add">\+b<\/span>/);
+  assert.match(html, /<span class="diff-del">-&#60;b&#62;a<\/span><span class="diff-add">\+b<\/span>/);
   assert.match(html, /7 more lines/);
   assert.match(diffLines({ lines: [], more: 0 }), /No lines to show/);
 });
@@ -65,7 +65,7 @@ test("Explain is a button until asked, then what it changes, how, and what it cu
   assert.match(explainHtml({ asking: true }, "a1", icon), /data-explain [^>]* disabled>.*Reading this pull request/s);
   const shown = explainHtml({ got }, "a1", icon);
   assert.ok(!shown.includes("data-explain") && !shown.includes("Look twice") && !shown.includes("latest changes"));
-  assert.match(shown, /Beds water &lt;themselves>\..*<li><code>water<\/code> runs daily\.<\/li>.*not at all: poetry\.lock/s);
+  assert.match(shown, /Beds water &#60;themselves&#62;\..*<li><code>water<\/code> runs daily\.<\/li>.*not at all: poetry\.lock/s);
   assert.match(explainHtml({ got }, "b2", icon), /Explain again".*Written before its latest changes/s);
   assert.match(explainHtml({ error: "the model didn't answer" }, "a1", icon), /Explain again".*Can't tell: the model/s);
 });
@@ -81,6 +81,7 @@ test("a search is by number, or by words in what the line says", () => {
   const found = (query) => find(prs, query, (p) => p.number === 820 ? "hosted pages" : "").map((p) => p.number);
   assert.deepEqual(found("82"), [82, 820]);
   assert.deepEqual(found("#820"), [820]);
+  assert.deepEqual(found("PR #82"), found("#82"));
   assert.deepEqual(found(prs[0].url), [682]);
   assert.deepEqual(found(" PUBLISH hosted "), [820]);
   assert.deepEqual(found("nothing"), []);

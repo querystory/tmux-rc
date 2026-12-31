@@ -73,7 +73,7 @@ test("all sessions for a PR remain searchable, including idle panes in All", () 
 
 test("existing text searches and panes without PR metadata still work", () => {
   for (const prs of [undefined, null, [], "invalid", [null, {}, { repo: 1, number: 2 }]]) {
-    for (const query of ["", "address review", "work", "%7", "codex", "gpt-6.1", "Window 2"]) {
+    for (const query of ["", "address review", "review ADDRESS", "work", "%7", "codex", "gpt-6.1", "Window 2"]) {
       assert.equal(matchesSearch({ ...pane, prs }, query), true, query);
     }
     assert.equal(matchesSearch({ ...pane, prs }, "4955"), false);
