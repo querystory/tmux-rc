@@ -8,7 +8,7 @@ const browser = await import("../scripts/demo_browser.mjs").catch(() => null);
 test("a row says its state once, and a window number only between twins; the pages link counts only what it hides", { skip: !browser && "no Playwright", timeout: 180000 }, async () => {
   const demo = await browser.startDemo();
   try {
-    let pages = 3;
+    let pages = 3, held; // held: a promise the pages wait on
     const page = await demo.open(browser.PHONE, "light", "", undefined, async (p) => {
       await p.route("**/api/state*", async (route) => {
         if (/[?&]v=/.test(route.request().url())) return; // the long poll: this one state is the test's
@@ -17,11 +17,11 @@ test("a row says its state once, and a window number only between twins; the pag
         const row = (pane, title, more) => Object.assign(pane, { title, tool: "codex", session: "work" }, more);
         row(busy, "busy"); row(idle[0], "just stopped", { state_since: now - 20 }); row(idle[1], "stopped", { state_since: now - 1500 });
         row(idle[2], "twin", { window_index: "3" }); row(idle[3], "twin", { window_index: "7" });
-        const href = `${demo.base}/scratch/page-3/`; // the fourth page, shown by the question instead
+        const href = `${demo.base}/scratch/./page-3`; // the fourth page, shown by the question instead, however its address is written
         Object.assign(data.panes.find((pane) => pane.pane_id === "%11"), { activity: "waiting", waiting_on: "user", links: [{ href, text: "Page 3" }], question: { prompt: "Does the page look right?", link: href } });
         await route.fulfill({ response, json: data });
       });
-      await p.route("**/api/panes/*/scratch", (route) => route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1 })) }));
+      await p.route("**/api/panes/*/scratch", async (route) => (await held, route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1, thumb: `page-${i}/thumb.png` })) })));
     });
     const row = (title) => page.locator(".pane-row", { has: page.getByText(title, { exact: true }) });
     const says = (title, part) => row(title).locator(part).allTextContents();
@@ -36,8 +36,15 @@ test("a row says its state once, and a window number only between twins; the pag
     await link("%9", "Details");
     pages = 4;
     await link("%10", "See all 4");
-    await link("%11", "Details");
+    let release; held = new Promise((done) => { release = done; });
+    await page.goto(`${demo.base}/m/#pane=%2511`);
+    await page.locator("#ask-link a").evaluate((a) => { window.plain = a; }); // the bare link, before its page is in
+    release();
+    await page.locator("#more-pages", { hasText: /^Details$/ }).waitFor();
+    assert.ok(await page.locator("#ask-link a").evaluate((a) => a === window.plain)); // the same row: a tap on it is never cut off
     assert.match(await page.textContent("#ask-link"), /Page 3/);
+    assert.match(await page.textContent("#ask-link small"), / ago$/); // the page's own row, not a bare link
+    assert.match(await page.getAttribute("#ask-link img", "src"), /page-3\/thumb\.png$/); // with its thumbnail
   } finally { await demo.close(); }
 });
 
@@ -64,4 +71,27 @@ test("a row names its account and tmux session only when there are several, what
       assert.deepEqual(await tags("api contract diff"), [several, several]);
     } finally { await demo.close(); }
   }
+});
+
+test("answers drop their numbers only where that keeps them on one row, and get them back with the room", { skip: !browser && "no Playwright", timeout: 60000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#pane=%2548");
+    await page.locator("#options .ny-n").nth(1).waitFor();
+    await page.evaluate(() => addEventListener("error", (e) => (window.errors ??= []).push(e.message))); // a refit inside the observer is a resize loop
+    const at = (width) => page.evaluate(async (width) => {
+      const box = document.querySelector("#options"), frame = () => new Promise(requestAnimationFrame);
+      box.style.width = width;
+      for (let i = 0; i < 4; i++) await frame(); // the resize is seen, then refitted a frame later
+      const [a, b] = box.children;
+      return { width: box.getBoundingClientRect().width, numbers: a.querySelector(".ny-n").checkVisibility(), oneRow: a.offsetTop === b.offsetTop };
+    }, width);
+    const { width, ...fits } = await at("max-content"); // just wide enough for both, numbers and all
+    assert.deepEqual(fits, { numbers: true, oneRow: true });
+    for (const [px, numbers, oneRow] of [[width - 10, false, true], [150, true, false], [width - 10, false, true], [width + 10, true, true]]) {
+      const { width: _, ...is } = await at(`${px}px`);
+      assert.deepEqual(is, { numbers, oneRow }, `${px}px of ${width}`);
+    }
+    assert.deepEqual(await page.evaluate(() => window.errors ?? []), []);
+  } finally { await demo.close(); }
 });

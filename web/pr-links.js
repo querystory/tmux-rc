@@ -17,6 +17,14 @@ export function linkGroups(pane, pages = []) {
     prs: first(prs.reverse(), shown, (l) => now.has(l.href.toLowerCase())), pages: first(kept, shown, (p) => !!p.pending) };
 }
 
+// One address however it is written (host case, default port, trailing slash); null for a non-web link.
+export function linkKey(href) {
+  try {
+    const url = new URL(href);
+    return /^https?:$/.test(url.protocol) ? url.href.replace(/\/$/, "") : null;
+  } catch { return null; }
+}
+
 function groups(pane, pages) {
   const tracked = (Array.isArray(pane?.prs) ? pane.prs : []).flatMap((pr) => {
     if (!pr || typeof pr.repo !== "string" ||
@@ -31,25 +39,19 @@ function groups(pane, pages) {
     return [{ href: `https://github.com/${pr.repo}/pull/${pr.number}`,
       text: title || ref, ...(title ? { detail: ref } : {}), ...(state ? { state } : {}) }];
   });
-  const key = (href) => {
-    try {
-      const url = new URL(href);
-      return /^https?:$/.test(url.protocol) ? url.href.replace(/\/$/, "") : null;
-    } catch { return null; }
-  };
   const seen = new Set();
   const accept = (link) => {
-    const k = key(link?.href);
+    const k = linkKey(link?.href);
     if (!k || seen.has(k)) return false;
     seen.add(k);
     return true;
   };
   const [prs, kept] = [tracked, pages].map((list) => list.slice(0, 64).filter(accept)); // a cap each
   // A screen link to a page or PR is that link, titled, wherever it would otherwise sit.
-  const durable = new Map([...prs, ...kept].map((link) => [key(link.href), link]));
+  const durable = new Map([...prs, ...kept].map((link) => [linkKey(link.href), link]));
   // Newest on the screen first (the watcher stamps when each first showed), else as listed.
   const screen = (Array.isArray(pane?.links) ? pane.links : []).toSorted((a, b) => (Number(b?.seen) || 0) - (Number(a?.seen) || 0));
-  const transient = [...new Set(screen.map((link) => durable.get(key(link?.href))).filter(Boolean)),
+  const transient = [...new Set(screen.map((link) => durable.get(linkKey(link?.href))).filter(Boolean)),
     ...screen.filter(accept).slice(0, 3).map(({ href, text }) => ({ href, text }))];
   return { prs, kept, transient };
 }

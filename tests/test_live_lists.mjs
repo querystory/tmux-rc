@@ -168,11 +168,11 @@ test("the next question's answer in the same words and place is not the one tapp
     (panes, { asking }) => panes.map((p) => p === asking ? { ...p, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
   // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
   const tap = (ready, click = true) => page.evaluate(([id, ready, click]) => {
-    let from; // where it stood, for a tap that waits for it to move up
+    let from; // where it stood, for a tap that waits for its middle to leave there
     return tapWhen(() => {
       const card = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id), b = [...card?.querySelectorAll(".sb-replies button") || []].find((b) => b._asks), y = b?.getBoundingClientRect().y;
       from ??= y;
-      return b && (ready ? b._asks.includes(ready) : y < from - 20) && b;
+      return b && (ready ? b._asks.includes(ready) : y < from - b.offsetHeight / 2) && b;
     }, click);
   }, [asking.pane_id, ready, click]);
   try {
