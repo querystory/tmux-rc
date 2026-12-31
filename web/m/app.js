@@ -2611,7 +2611,10 @@ addEventListener("touchstart", (e) => {
 // A gesture the page moved under (a touchcancel, or a route() mid-swipe) springs back to where it began.
 const dropGesture = () => { settleSwipe(); edge = null; if (drag?.live) settle(drag.open); drag = null; };
 addEventListener("touchcancel", dropGesture);
-addEventListener("touchmove", (e) => {
+// On the pane's own section, not the window: iOS holds every drag under a cancelable touch
+// listener until the page's script has answered it, so on the window a busy poll stalled the
+// session list's scrolling mid-drag. The header swipe starts inside #detail, where its moves go.
+$("detail").addEventListener("touchmove", (e) => {
   if (!headingSwipe) return;
   const t = e.touches[0], dx = t.clientX - headingSwipe.x, ax = Math.abs(dx), dy = Math.abs(t.clientY - headingSwipe.y);
   if (!headingSwipe.live) {
