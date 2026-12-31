@@ -43,6 +43,7 @@ from .tmux import (
     processes,
     program,
     strip_dim,
+    text_width,
 )
 
 logger = logging.getLogger(__name__)
@@ -908,6 +909,76 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> i
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
+def _drawn_row(line: str) -> tuple[bool, str, int, int]:
+    """A widget row: whether it opens on a ❯/› highlight marker, its text without the
+    marker, frame bars or padding, and the columns its ink and that text start at."""
+    row = line.strip(" \t\xa0│┃╎")
+    ink = len(line) - len(line.lstrip(" \t\xa0│┃╎"))
+    start = len(line) - len(line.lstrip(" \t\xa0│┃╎" + PROMPT_GLYPHS))
+    return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip(), ink, start
+
+
+def _options(shown: list[tuple[bool, str, int, int]]) -> list[tuple[bool, str, str, int]]:
+    """The `_drawn_row`s opening on the marker or on a number ("3. Dark") no deeper than the
+    row above: (marked, the number or "", its text after the number, and the screen column
+    that text starts at). Rows indented past the option's start go on it: one starting at
+    its text's column wraps the text on, one starting elsewhere or on a marker (and all
+    after it) is a description, left out. A blank row or a shallower one ends it."""
+    found, start, described = [], None, False
+    for marked, row, ink, col in shown:
+        num, dot, rest = row.partition(". ")
+        if not (dot and len(num) <= 3 and num.isascii() and num.isdigit()):  # rows 1 to 999
+            num, rest = "", row
+        inside = row and start is not None and col > start
+        if (marked or num) and not inside:
+            found.append((marked, num, rest.lstrip(), col + len(row) - len(rest.lstrip())))
+            start, described = col if num else ink, False
+        elif inside:
+            last = found[-1]
+            described = described or marked or col != last[3]
+            if not described:
+                found[-1] = (*last[:2], f"{last[2]}\n{row}", last[3])
+        else:
+            start = None
+    return found
+
+
+def _columns(option: tuple[bool, str, str, int]) -> set[int]:
+    """The screen columns at which an option's first row resumes after a run of spaces."""
+    first, found = option[2].split("\n", 1)[0], set()
+    gap = first.find("  ")
+    while gap >= 0:
+        resumes = len(first) - len(first[gap:].lstrip())
+        found.add(option[3] + text_width(first[:resumes]))
+        gap = first.find("  ", resumes)
+    return found
+
+
+def _opens(option: tuple[bool, str, str, int], label, columns: set[int]) -> bool:
+    """Whether an `_options` text opens on the model's whole `label` (as quoted, or with
+    the row's number it copied dropped): a row break may fall inside a word or stand for a
+    space, and the label ends at the text's end or, on its first row, at a description
+    column another row shares; never at a mark, a lone gap or a break more text follows."""
+    num, text = option[1], "\n".join(row.strip() for row in option[2].split("\n"))
+    for quote in {label, label.removeprefix(f"{num}. ")} if isinstance(label, str) else ():
+        rest = text
+        # A break the model quoted is a wrap like any other.
+        for char in " ".join(row.strip() for row in quote.strip().split("\n")) or "\n":
+            if rest[:1] == "\n":
+                rest = rest[1:]
+                if char == " ":
+                    continue
+            if rest[:1] != char:
+                break
+            rest = rest[1:]
+        else:
+            resumes = len(text) - len(rest.lstrip(" "))
+            if not rest or (rest.startswith("  ") and "\n" not in text[:resumes]
+                            and option[3] + text_width(text[:resumes]) in columns):
+                return True
+    return False
+
+
 def _words(text: str) -> list[str]:
     """`text`'s words, lowercased, without the marks prose puts after them."""
     return [t.strip(",.;:!?") for t in text.lower().split()]
@@ -1544,14 +1615,42 @@ def classify(  # noqa: PLR0913
         # The screen /send holds a walk's keys to, read off it and never passed through: the
         # model's highlighted row is trusted wherever its label is on that screen.
         question.pop("picker", None)
+        question.pop("pointed", None)
         selected = question.get("selected")
         # Where a ❯ row below the prompt marks the highlight, it must hold the model's label
         # (Claude's trust dialog highlights No while the model reads Yes); else none binds.
         below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
-        pointer = next((r for r in visible[below or 0:].split("\n") if "❯" in r), None)
-        if (asked and isinstance(rows, list) and type(selected) is int
-                and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
-                and (pointer is None or rows[selected] in pointer)
+        tail = visible[below or 0:]
+        pointer = next((r for r in tail.split("\n") if "❯" in r), None)
+        # A numbered list (rows 1 to N drawn once each, each opening on the model's label for
+        # it) shows where its highlight is: the ❯/› row (`pointed`), read off the screen,
+        # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
+        # off the real highlight. One marker on screen, or none is read.
+        # Where the model's list cannot be checked against those rows (one left out, an
+        # unnumbered Cancel, a description under each), a reading whose whole label is on
+        # the marked row binds, one whose whole label is on another numbered row never
+        # does, and anything less clear is held to the ❯ check alone.
+        shown = [_drawn_row(r) for r in tail.split("\n")]
+        options = _options(shown)
+        drawn = [o for o in options if o[1]]
+        markers = sum(o[0] for o in options)
+        one = next((o for o in options if o[0]), None) if markers == 1 else None
+        mark = next((i for i, o in enumerate(drawn) if o is one), None) if [
+            o[1] for o in drawn] == [str(i) for i in range(1, len(drawn) + 1)] else None
+        columns = [_columns(o) for o in drawn]
+        shared = {c for c in set().union(*columns) if sum(c in cs for cs in columns) > 1}
+        if (mark is not None and isinstance(rows, list) and len(rows) == len(drawn)
+                and all(map(_opens, drawn, rows, [shared] * len(rows)))):
+            question["pointed"] = mark
+            if selected != mark:  # a page still on the old walk reads only `selected`
+                question["selected"] = None
+        if (asked and ("pointed" in question or (
+                isinstance(rows, list) and type(selected) is int
+                and 0 <= selected < len(rows) and _quoted(label := rows[selected], visible)
+                and not (drawn and markers > 1)
+                and ((one is not None and _opens(one, label, shared))
+                     or ((pointer is None or label in pointer) and not (one is not None and any(
+                         _opens(o, label, shared) for o in drawn if o is not one))))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):

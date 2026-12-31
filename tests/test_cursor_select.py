@@ -210,6 +210,113 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     assert question["picker"] == _seen(CODEX_TRUST, asked)
 
 
+# A numbered Codex picker (invented wording) whose "(current)" row is not highlighted.
+ROAST = """  Select Roast Level
+
+  1. Light (default)
+  2. Dark (current)
+› 3. Extra dark
+
+  Press enter to confirm or esc to go back"""
+
+
+def test_a_numbered_picker_points_the_walk_at_its_marker_row():
+    rows, asked = ["Light (default)", "Dark (current)", "Extra dark"], "Select Roast Level"
+    # The model read "(current)" as the highlight: the › row anchors the walk instead.
+    misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
+    assert misread["pointed"] == 2 and misread["picker"] == _seen(ROAST, asked)
+    assert misread["selected"] is None  # what a page on the old walk counts from
+
+    # Rows 1 to N once each, each opening on the model's whole label, or nothing is read.
+    def pointed(screen, labels):
+        return _cursor(screen, asked, labels, 0, CODEX_PANE).get("pointed")
+    assert pointed(ROAST, [*rows, "Charcoal"]) is None
+    assert pointed(ROAST.replace("1. ", "11. "), rows) is None
+    assert pointed(ROAST, ["Light (default)", "Dark (cur", "Extra dark"]) is None
+    assert pointed(ROAST.replace("1. Light", "1. Lighter"), ["Light", *rows[1:]]) is None
+    assert pointed(ROAST.replace("1. Light (default)", "1. Light\n   1. Light only"),
+                   ["Light", *rows[1:]]) == 2  # an indented "1." describes row 1
+    assert pointed(ROAST.replace("› 3. Extra dark", "  3. Extra dark\n❯ Type a value"),
+                   rows) is None  # the marker is on an input, not a numbered row
+    wrap = ROAST.replace("Extra dark", "Extra da\n     rk")
+    assert pointed(wrap, rows) == 2
+    assert pointed(wrap, [*rows[:2], "Extra da\n     rk"]) == 2  # quoted with its break
+    # Scrolled (no `pointed`), a wrapped ❯ row still binds its whole label.
+    scrolled_wrap = "  Pick one\n\n  2. Dark\n❯ 3. Extra\n     dark\n\n  ↑↓ move"
+    assert "picker" in _cursor(scrolled_wrap, "Pick one", ["Dark", "Extra dark"], 1, CODEX_PANE)
+    # A row under a label at its text's column wraps it on; one indented elsewhere
+    # describes it, and the label ends above it.
+    assert pointed(ROAST.replace("Extra dark", "Extra da\n     rk\n       charcoal"), rows) == 2
+    assert pointed(ROAST.replace("Extra dark", "Extra\n     dark"), [*rows[:2], "Extra"]) is None
+    # A wrapped row that starts with a number stays on its option.
+    chapter = ROAST.replace("1. Light (default)", "1. Open chapter\n     2. Light")
+    assert pointed(chapter, ["Open chapter 2. Light", *rows[1:]]) == 2
+    # Two markers: no row can be told highlighted, so none binds.
+    assert "picker" not in _cursor(ROAST + "\n› ", asked, rows, 1, CODEX_PANE)
+    assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
+    allow = ROAST.replace("Light (default)", "Allow, and keep")
+    assert pointed(allow, ["Allow", *rows[1:]]) is None  # a mark is no end of a label
+    # A row the model left out: its list cannot be mapped onto the rows; a reading whose
+    # label is another row's never binds, one on the marked row does, an unclear one is
+    # held to the ❯ check as before (a description under the marked row, a lone column).
+    assert "picker" not in _cursor(ROAST, asked, rows[:2], 1, CODEX_PANE)
+    fast = "  Pick one\n\n› 1. Fast\n     Runs in the background\n  2. Slow\n\n  enter"
+    assert "picker" in _cursor(fast, "Pick one", ["Fast", "Slow"], 0, CODEX_PANE)
+    assert "picker" not in _cursor(fast, "Pick one", ["Fast", "Slow"], 1, CODEX_PANE)
+    lone = "  Pick one\n\n› 1. Fast    Runs in the background\n  2. Slow\n\n  enter"
+    assert "picker" in _cursor(lone, "Pick one", ["Fast", "Slow"], 0, CODEX_PANE)
+    quoted = "  Pick one\n\n› 1. Preview\n     › example output\n  2. Skip\n\n  enter"
+    assert _cursor(quoted, "Pick one", ["Preview", "Skip"], 0, CODEX_PANE)["pointed"] == 0
+    hundred = "  Pick one\n\n  99. Birch\n› 100. Cedar\n\n  enter"
+    assert "picker" in _cursor(hundred, "Pick one", ["Birch", "Cedar"], 1, CODEX_PANE)
+    assert "picker" in _cursor(ROAST, asked, rows[1:], 1, CODEX_PANE)
+    assert "picker" not in _cursor(ROAST.replace("Extra dark", "Dark roast"), asked,
+                                   ["Dark (current)", "Light (default)"], 0, CODEX_PANE)
+    # The marker on an unnumbered row under numbered ones holds the whole label, wrapped.
+    cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel this\n  operation"
+    assert "picker" not in _cursor(cancel_marked, asked, rows, 1, CODEX_PANE)
+    assert "picker" in _cursor(cancel_marked, asked, [*rows, "Cancel this operation"], 3,
+                               CODEX_PANE)
+    # A scrolled list numbered from 2: the marked row is still checked whole.
+    scrolled = "  Pick one\n\n  2. Dark\n› 3. Extra Dark\n\n  ↑↓ move · enter choose"
+    assert "picker" not in _cursor(scrolled, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
+    # A gap is a description column only where another row's description lines up.
+    run = "  Pick one\n\n› 1. Run  without limits\n  2. Preview\n\n  ↑↓ move · enter choose"
+    assert "pointed" not in _cursor(run, "Pick one", ["Run", "Preview"], 0, CODEX_PANE)
+    table = run.replace("Run  ", "Run    ").replace("2. Preview", "2. Show   what it does")
+    assert _cursor(table, "Pick one", ["Run", "Show"], 0, CODEX_PANE)["pointed"] == 0
+    # Rows 9 and 10 line their descriptions up on screen, though their numbers differ.
+    nine = "  Pick one\n\n" + "".join(f"  {i}. Plain\n" for i in range(1, 9)) + (
+        "  9. Pale    first roast\n› 10. Peak   second roast\n\n  ↑↓ move · enter choose")
+    peaks = ["Plain"] * 8 + ["Pale", "Peak"]
+    assert _cursor(nine, "Pick one", peaks, 8, CODEX_PANE)["pointed"] == 9
+    # A gap inside a label is no description column; the one after it lines up.
+    spaced = table.replace("Run    without", "Run  (x)  without").replace("w   what", "w (y)  what")
+    assert _cursor(spaced, "Pick one", ["Run  (x)", "Show (y)"], 0, CODEX_PANE)["pointed"] == 0
+    # Mixed widths line up by screen cells; a labelled row the model reordered binds nothing.
+    wide = table.replace("Run    without", "深煎り  without").replace("w   what", "w    what")
+    assert _cursor(wide.replace("深煎り", "✈\ufe0f Fly"), "Pick one", ["✈\ufe0f Fly", "Show"], 0,
+                   CODEX_PANE)["pointed"] == 0  # VS16 draws ✈ two cells wide
+    assert _cursor(wide, "Pick one", ["深煎り", "Show"], 0, CODEX_PANE)["pointed"] == 0
+    assert "picker" not in _cursor(table, "Pick one", ["Show", "Run"], 0, CODEX_PANE)
+    # An unnumbered Cancel under the numbered rows: the marked row's label binds.
+    cancel = table.replace("\n\n  ↑↓", "\n  Cancel\n\n  ↑↓")
+    assert "picker" in _cursor(cancel, "Pick one", ["Run", "Show", "Cancel"], 0, CODEX_PANE)
+    # A footer under the last row, outdented, is not part of its label.
+    footed = table.replace("\n\n  ↑↓", "\n↑↓")
+    assert _cursor(footed, "Pick one", ["Run", "Show"], 0, CODEX_PANE)["pointed"] == 0
+    # A title that carries a number of its own keeps it.
+    intro = "  Pick one\n\n› 1. 1. Intro\n  2. 2. Setup\n\n  ↑↓ move · enter choose"
+    assert _cursor(intro, "Pick one", ["1. Intro", "2. Setup"], 1, CODEX_PANE)["pointed"] == 0
+    assert pointed(ROAST.replace("3. ", "3.  "), rows) == 2  # padded after the number
+    roasts = ROAST.replace("Extra dark", "Extra dark, roasted\n     42 minutes")
+    assert pointed(roasts, [*rows[:2], "Extra dark, roasted 42 minutes"]) == 2  # no "42." row
+    # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
+    dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
+    assert _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)["pointed"] == 1
+    assert pointed(ROAST, [*rows[:2], "3. Extra dark"]) == 2  # the model kept the number
+
+
 @pytest.mark.usefixtures("sent")
 def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
     # A digit-taking box that ignored this one anyway (a stuck or busy TUI).

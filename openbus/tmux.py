@@ -1217,6 +1217,16 @@ def _cell_width(ch: str) -> int:
     return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
+def text_width(text: str) -> int:
+    """The screen cells plain `text` takes: VS16 widens the one-cell glyph before it."""
+    col = last = 0
+    for ch in text:
+        width = _cell_width(ch)
+        col += width + (ch == "\ufe0f" and last == 1)
+        last = width or last
+    return col
+
+
 def _bars(row: str) -> dict[int, int]:
     """Screen column -> string index of each bar or junction in a raw row."""
     if row.isascii():

@@ -22,6 +22,7 @@ MODULE = (Path(__file__).resolve().parent.parent / "web" / "cursor-pick.js").as_
 FULL_KM = {"next": "Down", "prev": "Up", "select": "Enter", "search": True}
 NO_SEARCH_KM = {"next": "Down", "prev": "Up", "select": "Enter"}
 ROWS = ["alpha", "beta", "gamma", "delta"]
+SIX = ["one", "two", "three", "four", "five", "six"]
 
 # (description, picker, target text, tapped index, expected {sent, selected, notes})
 CASES = [
@@ -394,6 +395,64 @@ CASES = [
         {"sent": [], "selected": 1.5, "notes": 1},
     ),
     (
+        # A numbered Codex picker: the model read the "(current)" row as the highlight, and
+        # classify read the › row's number (`pointed`), which the walk counts from instead.
+        "a numbered picker is walked from the marker's row, whatever `selected` says",
+        {"options": SIX, "selected": 3, "misread": 2, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "two", 1,
+        {"sent": ["Up", "Up", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # No read-back: each move waits for the parse, whose marker moved though the
+        # model's reading did not.
+        "a numbered picker's moves are confirmed by the marker, not the reading",
+        {"options": SIX, "selected": 3, "misread": 2, "numbered": True, "keymap": NO_SEARCH_KM},
+        "two", 1,
+        {"sent": ["Up", "Up", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # Searchable: the marker says the row is near, so it is walked, not searched for.
+        "a misread far off does not send a numbered picker's near row to search",
+        {"options": SIX, "selected": 0, "misread": 5, "numbered": True, "keymap": FULL_KM,
+         "reads": True},
+        "two", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # Typing moves only the marker onto the row; the model's reading stays put.
+        "a search that moves only the marker is seen to have worked",
+        {"options": SIX, "selected": 0, "misread": 0, "numbered": True, "keymap": FULL_KM,
+         "reads": True, "seeks": True},
+        "six", 5,
+        {"sent": ["six", "Enter"], "selected": 5, "notes": []},
+    ),
+    (
+        # The marker is on row 1 though the model read no row: far, so searched for, and a
+        # search the list ignores ends it, with no arrows sent after.
+        "an ignored search on a numbered picker sends nothing more",
+        {"options": SIX, "selected": 0, "misread": None, "numbered": True, "keymap": FULL_KM,
+         "reads": True},
+        "six", 5,
+        {"sent": ["six"], "selected": 0, "notes": 1},
+    ),
+    (
+        "the row the marker is on already is committed with Enter alone",
+        {"options": SIX, "selected": 3, "misread": 1, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "four", 3,
+        {"sent": ["Enter"], "selected": 3, "notes": []},
+    ),
+    (
+        # Unnumbered: a misread first frame sends one wrong move, and the next parse's
+        # reading re-anchors the walk, which comes back to the row.
+        "a misread anchor is corrected by the next frame's reading",
+        {"options": SIX, "selected": 3, "misread": 2, "misread_frames": 1,
+         "keymap": NO_SEARCH_KM, "reads": True},
+        "four", 3,
+        {"sent": ["Down", "Up", "Enter"], "selected": 3, "notes": []},
+    ),
+    (
         # Regression, Copilot: classify() pipes model JSON through unvalidated, so a
         # keymap can arrive as a string. Nothing is advertised then, which is a fine
         # answer — but it must not throw inside a click handler.
@@ -464,7 +523,11 @@ function fake(spec) {{
       if (p.lag && --p.lag.left <= 0) {{ p.selected += p.lag.step; p.lag = null; }}
       return p.open
       ? {{
-        answer_style: p.style, selected: p.selected, keymap: p.keymap,
+        answer_style: p.style, keymap: p.keymap,
+        pointed: spec.numbered ? p.selected : undefined, // classify reads the › row
+        // The model's reading: `misread` until `misread_frames` sends have gone, if set.
+        selected: "misread" in spec && !(p.sends >= spec.misread_frames)
+          ? spec.misread : p.selected,
         picker: spec.dead_select ? "same" : digest(),
         prompt: spec.reask_after !== undefined && p.sends >= spec.reask_after ? "B?" : "A?",
         options: spec.no_options ? undefined : p.options,
@@ -502,6 +565,7 @@ function fake(spec) {{
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
+      if (ok && spec.seeks) p.selected = p.options.indexOf(t); // only the highlight moves
       return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),
