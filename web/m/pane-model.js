@@ -24,6 +24,9 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => `&#${c.charC
 export const PARKED_IDLE_SECS = 600;
 const ACTIVITIES = ["running", "waiting", "idle", "compacting", "quota_blocked", "unknown"];
 const actOf = (pane) => ACTIVITIES.includes(pane.activity) ? pane.activity : "unknown";
+// A plain shell "running" is a program at work (a dev server, a long command), not an agent:
+// it keeps its Running label but sorts, groups and counts with the quiet panes.
+export const agentAct = (pane) => pane.tool === "shell" && pane.activity === "running" ? "idle" : actOf(pane);
 export const rawNeedsYou = (pane) => pane.activity === "waiting" && pane.waiting_on !== "external";
 export const isSnoozed = (pane, nowMs = Date.now()) => {
   if (!rawNeedsYou(pane) || !pane?.snooze) return false;
@@ -70,7 +73,7 @@ export const activityLabel = (pane, nowMs = Date.now()) => pane.ending || (isSno
 export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.classList.toggle("ending", !!pane?.ending); };
 // "waiting" on something external (a tool, a subagent) is shown as running: the pane is
 // busy, it just isn't our turn. A snoozed pane is quiet, not running.
-export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : actOf(pane);
+export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : agentAct(pane);
 export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"].includes(activityClass(pane, nowMs));
 // The logos drawn differently at work. omp's animates itself, as the src because SMIL in a CSS
 // content:url() image does not reliably animate; for reduced motion style.css shows the still logo
@@ -138,7 +141,7 @@ export const age = (p, nowMs) => isRunning(p) ? "now" : [since(p, nowMs), p.stal
 export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
   const since = pane.state_since == null ? NaN : Number(pane.state_since);
   const idle = Number.isFinite(since) ? Math.max(0, nowMs / 1000 - since) : pane.idle_seconds || 0;
-  return pane.activity !== "idle" || idle < within;
+  return agentAct(pane) !== "idle" || idle < within;
 }
 // The list's sections, each its own pane set, so a filter shows exactly one section's panes:
 // Needs you, then Working, Quota blocked, Stale (the daemon's call: stale.py, whatever its

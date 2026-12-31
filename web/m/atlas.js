@@ -10,8 +10,9 @@ const toolOf = p => p.tool || 'other';
 // 'unknown' (classifier could not tell) and 'other' (no tool) are buckets, not agents to
 // filter to: they still count under All, but get no chip of their own.
 const isAgent = tool => tool && tool !== 'unknown' && tool !== 'other';
-// The running count the goal is about, as the Running tab counts it (isRunning): Running,
-// Compacting, and Waiting on external work; never Quota blocked, which waits on nothing it can do.
+// The running count the goal is about, from the pane states history.py records: Running (a
+// shell's program too, which the list's Working filter leaves out), Compacting, and Waiting on
+// external work; never Quota blocked, which waits on nothing it can do.
 const running = n => n[1] + (n[4] || 0) + (n[5] || 0);
 const RANGES = ['24h', '3d', '7d', '30d'], AVERAGES = ['1d', '3d', '7d'];
 // What every chart counts: each pane once plus its visible background agents (sub-agents,
