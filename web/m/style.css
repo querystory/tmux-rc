@@ -1088,8 +1088,8 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 
 /* Plan limits in the session list's strip (usage.js renderStrip): one row of small ring cards
    (the tab bar mock's modern pass), swiped sideways and snapping per card; the next peeks in
-   at the edge to say there is more. A phone's list opens on it (it scrolls away under the
-   pinned search); wide, it sits on the sidebar's foot. */
+   at the edge to say there is more. A phone's list opens on it, after any Pinned group (it
+   scrolls away under the search); wide, it sits on the sidebar's foot. */
 #usage { display: flex; gap: 8px; padding: 8px 16px 10px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; scrollbar-width: none; flex: none; cursor: pointer; }
 .usage-card { --u: var(--accent); flex: 0 0 auto; scroll-snap-align: start; display: grid; grid-template-columns: 30px auto; gap: 1px 10px; align-items: center; padding: 8px 14px 8px 10px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
 :is(.usage-card, .usage-cell).warn { --u: var(--amber); }
@@ -1127,7 +1127,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .usage-spark :is(polyline, line) { fill: none; stroke: var(--u); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .usage-spark .proj { stroke-dasharray: 3 3; }
 .usage-spark .limit { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
-@media (max-width: 1099px) { #usage { order: -1; border-bottom: 1px solid var(--line); } }
+@media (max-width: 1099px) { #usage { border-bottom: 1px solid var(--line); } } /* in the list (app.js), closed by a line as each row is */
 @media (min-width: 1100px) {
   #usage { padding: 8px 14px 10px; scroll-padding-inline: 14px; border-top: 1px solid var(--line); }
   /* Its seam (app.js sizeUsage), over the border it moves. Dragged taller, the cards wrap into
@@ -1529,7 +1529,8 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .acct-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .acct-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .acct-spin { animation: logo-spin 1s linear infinite; } }
-/* Restore (restore.js): a row heading the list while there is an offer, and its own view. */
+/* Restore (restore.js): a row heading the list, after any Pinned group, while there is an offer, and its own view. */
+#banners { display: contents; font-size: 15px; } /* placed in a list (app.js), at the app's size */
 #restore, #stale, #side-by-side, #memory-warning { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 8px 12px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 #restore[aria-pressed="true"], #stale[aria-pressed="true"], #side-by-side[aria-pressed="true"] { background: var(--accent-bg); }
 #restore > span, #stale > span, #side-by-side > span, #memory-warning > span { flex: 1; }

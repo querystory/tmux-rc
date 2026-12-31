@@ -41,7 +41,7 @@ export function liveLists(lists) {
       scrolls.set(parent, scrolled(parent));
       let from = start;
       const long = end - start > 30;
-      if (long && !nodes[start].offsetParent) continue; // the other layout's
+      if (long && !parent.offsetParent) continue; // the other layout's
       if (long) for (let to = end; from < to;) { const mid = (from + to) >> 1; if (nodes[mid].getBoundingClientRect().bottom > -innerHeight) to = mid; else from = mid + 1; }
       for (let n = start; n < end; n++) {
         const node = nodes[n], item = n >= from && measure(node);

@@ -59,24 +59,23 @@ function groups(subset, query, sort) {
 }
 
 export function setupSidebar(ctx) {
-  const { licon, reconcile, text, renderItems } = ctx;
-  const root = document.getElementById("side-list");
+  const { licon, reconcile, place, text, renderItems } = ctx;
+  const root = document.getElementById("side-list"), banners = document.getElementById("banners");
   let shown = [], replyTo = null;
   // Inline drafts, per pane like the footer's: kept until sent or cancelled.
   const drafts = new Map(), draft = () => drafts.get(replyTo);
   const repaint = ctx.repaint;
   // A control never moves under the pointer: whatever it folds, unfolds or reorders moves
   // around it, so a second click undoes the first. Every control re-renders through here,
-  // which holds the last-clicked button's screen position (and its focus, which reconcile
-  // drops when it moves the node). Folding near the end leaves too little list below to
-  // scroll back by, so the shortfall is padded until the next control changes it.
+  // which holds the last-clicked button's screen position. Folding near the end leaves too little
+  // list below to scroll back by, so the shortfall is padded until the next control changes it.
   // Expanded, the whole sidebar above the usage strip scrolls (#sb-scroll); the rail, its list.
   let anchor = null;
   const wrap = document.getElementById("sb-scroll"), scroller = () => prefs.rail ? root : wrap;
-  root.addEventListener("click", (e) => { anchor = e.target.closest("button"); }, true);
+  root.addEventListener("click", (e) => { anchor = !e.target.closest("#banners") && e.target.closest("button"); }, true); // a banner leaves the list as it folds
   const rerender = () => {
     save();
-    const el = anchor?.isConnected ? anchor : null, y = el?.getBoundingClientRect().top, focused = el === document.activeElement;
+    const el = anchor?.isConnected ? anchor : null, y = el?.getBoundingClientRect().top;
     root.style.paddingBottom = "";
     repaint();
     if (!el?.isConnected) return;
@@ -87,7 +86,6 @@ export function setupSidebar(ctx) {
       sc.scrollTop = want;
       root.style.paddingBottom = `${parseFloat(root.style.paddingBottom) + sc.clientHeight + want - sc.scrollHeight}px`;
     }
-    if (focused) el.focus({ preventScroll: true });
   };
   const app = document.getElementById("app");
   const collapse = document.getElementById("collapse");
@@ -315,6 +313,7 @@ export function setupSidebar(ctx) {
   // Folded to the rail: every pane the list shows, in its order, each with its state's dot
   // (and, with several accounts, its account's); hovering one shows its card.
   function rail(subset, query) { // the query keeps a search's folds for when it expands
+    place(banners, "before", root); // above the rail, out of the list's way
     reconcile(root, groups(subset, query, ctx.sort()).flatMap((g) => g.panes), (p) => `rail:${p.pane_id}`, () => {
       const b = document.createElement("a");
       b.className = "sb-rail";
@@ -419,8 +418,11 @@ export function setupSidebar(ctx) {
     // with offers to tap is a card in any group, as Needs you is.
     // Searching, a Needs-you pane the search misses is a row: the matches stay in reach.
     const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0) }))];
-    reconcile(root, shown.flatMap(of), (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : `g:${i.g.id}`,
-      (i) => i.p ? row(i.card) : head(i.g), (node, i) => i.p ? updateRow(node, i) : updateHead(node, i.g));
+    // The banners follow Pinned (always first), else lead.
+    const items = shown.flatMap(of);
+    items.splice(shown[0]?.id === "pinned" ? of(shown[0]).length : 0, 0, {});
+    reconcile(root, items, (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : i.g ? `g:${i.g.id}` : "banners",
+      (i) => i.p ? row(i.card) : i.g ? head(i.g) : banners, (node, i) => i.p ? updateRow(node, i) : i.g && updateHead(node, i.g));
     fitAll();
     const n = subset.reduce((n, p) => n + liveSubagents(p).length, 0);
     subs.setAttribute("aria-pressed", String(prefs.subagents));
