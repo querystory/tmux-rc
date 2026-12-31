@@ -1,5 +1,5 @@
 {
-  "description": "Finished auto-mode turn handing over a `! command` that stands alone on its row, followed by a sentence (not a question). The command is offered to send whole even when the model names no offer: classify() falls back to the handed-over row, which it does only when no row runs on below it (a wrap and prose read alike). Synthetic.",
+  "description": "Finished auto-mode turn handing over a `! command` that stands alone on its row, followed by a sentence (not a question). The model offers the whole command, its \"! \" included, as the Send it text; classify() only checks the offer against the screen. Synthetic.",
   "current_command": "claude",
   "capture": "\u001e[visible screen]\u001f\n❯ ship the demo branch\n\n● The push to the shared remote was blocked by my permission check. Run it yourself:\n\n  ! git push -u origin demo/sample-branch\n\n  Then tell me and I'll open the PR.\n\n✻ Worked for 9s · done 3:20 PM\n──────────────────────────────────────────────────────────────────────────────── demo ─\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/acme/app on demo/sample-branch | Opus 5.5 | user@example.com\n  session: +12/-3 lines · 14% ctx · 1h02m · $1.20\n  ⏵⏵ auto mode on · ← for agents",
   "expected": {
