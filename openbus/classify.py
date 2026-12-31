@@ -675,7 +675,8 @@ def _ground_visible_fields(
     elif bad_question and result.get("tool") == "claude" and (
             answered := _answered_question(result["question"], view := _ask_view(text))):
         # Completed through the user's latest turn; current work is Claude's reply to it.
-        receipt, kind, cut = answered[0], "question", (view.find("\n● ", answered[1]) + 1) or None
+        cut = (view.find("\n● ", answered[1]) + 1) or (view.find("\n", answered[1]) + 1) or None
+        receipt, kind = answered[0], "question"
         done, rest = view[receipt.start():cut], view[cut:] if cut else ""
     if receipt:
         if kind != "question":
@@ -1688,12 +1689,20 @@ def classify(  # noqa: PLR0913
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
-    offers = screen_offers(result.pop("offers", None), text)
-    if result.get("tool") == "claude":  # an older turn's reply ("Build B") offers nothing now
-        offers = [o for o in offers if screen_offers([o], _since_last_turn(_ask_view(text)))]
+    offers, stale = result.pop("offers", None), False
+    if result.get("tool") == "claude" and isinstance(offers, list) and offers:
+        # An older turn's reply ("Build B") offers nothing now, before the cap takes a slot.
+        view = _ask_view(text)
+        *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
+        offers, old = [o for o in offers if screen_offers([o], _since_last_turn(view))], offers
+        # Every one on screen above the input box (no draft), in an older turn.
+        stale = not offers and bool(screen_offers(old, view[:box.start()] if box else view))
+    offers = screen_offers(offers, text)
     ran = _ran(offers, text) if result.get("tool") == "claude" else []
-    if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
-        result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
+    if ((ran == offers and ran) or (stale and not offers)) and not result.get("question") and (
+            result.get("activity") == "waiting" and result.get("waiting_on") != "external"):
+        # What the turn handed over is done, or was an older turn's: nothing waits on them.
+        result["activity"] = "idle"
         result.pop("waiting_on", None)
     if offers := [] if blocked else [o for o in offers if o not in ran]:
         result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))
