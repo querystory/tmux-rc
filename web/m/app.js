@@ -119,6 +119,7 @@ const LUCIDE = {
   locate: '<path d="M2 12h3M19 12h3M12 2v3M12 19v3"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',
   fullscreen: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="10" height="8" x="7" y="8" rx="1"/>',
   minimize: '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>',
+  notebook: '<path d="M2 6h4M2 10h4M2 14h4M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M16 2v20"/>',
   network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/>',
   sparkles: '<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/>',
   fileText: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/>',
@@ -487,7 +488,7 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // Back/Forward; its Back then steps back rather than stacking a second dashboard entry.
 // Not the view already open: that adds no entry, so its Back would leave the app.
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
-const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
+const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "notes-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
 const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 // A phone's view whose head only named it (Pull requests, Old sessions, Scratch's frame) shows none
@@ -740,11 +741,11 @@ function drawList() {
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
   // Restore rides the dashboard's view machinery but is its own screen: its row is the one pressed.
-  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "stale", "compare", "usage", "scratch", "prs"].includes(page)));
+  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "stale", "compare", "usage", "scratch", "prs", "notes"].includes(page)));
   for (const id of PLACES) $(id).setAttribute("aria-pressed", String(page === id.split("-")[0]));
   // The places are links: their hrefs carry the filters, as a click would. The one you are at is
   // pressed (style.css draws it, the drawer reads it) and, as a link, current for assistive tech.
-  for (const [id, nav, at] of [["dash-nav", "dashboard", dashboardVisible() && !["restore", "scratch", "graph", "prs", "compare"].includes(page)], ["prs-nav", "prs", page === "prs"], ["scratch-nav", "scratch", page === "scratch"], ["graph-nav", "graph", page === "graph"], ["compare-nav", "compare", page === "compare"]])
+  for (const [id, nav, at] of [["dash-nav", "dashboard", dashboardVisible() && !["restore", "scratch", "graph", "prs", "compare", "notes"].includes(page)], ["prs-nav", "prs", page === "prs"], ["notes-nav", "notes", page === "notes"], ["scratch-nav", "scratch", page === "scratch"], ["graph-nav", "graph", page === "graph"], ["compare-nav", "compare", page === "compare"]])
     Object.assign($(id), { href: `#${hashFor(null, nav)}`, ariaCurrent: at ? "page" : null }).setAttribute("aria-pressed", String(at));
   $("restore").setAttribute("aria-pressed", String(page === "restore"));
   $("stale").setAttribute("aria-pressed", String(page === "stale"));
@@ -814,6 +815,7 @@ const renderLanding = steady(() => {
   if (page === "usage") return paintUsage();
   if (page === "panes") return renderPanesView($("dash-page"), panes, { request, icon: licon, logos: LOGOS, back: closePage, scope, changed: renderLanding });
   if (page === "scratch") return scratchPage();
+  if (page === "notes") return notesPage();
   if (page === "prs") { const shown = prs.card.isConnected; cardView("Pull requests", prs.card); if (!shown) prs.refresh(); return prs.render(); }
   if (page === "graph") return renderGraphView(cardView("Fleet graph", graphView), panes.filter((p) => accounts.matches(p) && ofAgent(p)), graphCtx); // the account and agent filters scope it, as the list
   paintUsage(); // follows the tool chips
@@ -1084,7 +1086,7 @@ const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/sc
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
 let scratchView = stored("tmuxrc-scratch-view", "grid"), scratchAcross = +stored("tmuxrc-scratch-across", 2) || 2; // and its phone grid's cards across, which a pinch sets (1 to 3)
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, across: scratchAcross, phone: !WIDE.matches, online: online(), light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, notesFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, across: scratchAcross, phone: !WIDE.matches, online: online(), light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
 // birth }): it hears, now and on each state, which of those panes moved on since (pageMoved) and which are snoozed, and no more.
@@ -1144,6 +1146,28 @@ function scratchPage() {
   const src = scratchFrom ? `/scratch/?pane=${encodeURIComponent(scratchFrom)}` : "/scratch/";
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
   return cardView("Scratch", scratchFrame);
+}
+// The notes folder (TMUXRC_MENTIONS_DIR), its index.md and the pages it links read as scratch's
+// Markdown is, under one box that adds a line to its inbox: a line starting @claude asks an agent.
+const notesFrame = Object.assign(document.createElement("iframe"), { title: "Notes", className: "scratch-frame" });
+notesFrame.addEventListener("load", tellScratch);
+const inbox = Object.assign(document.createElement("form"), { className: "notes-inbox", innerHTML: '<input name="line" required aria-label="Add to inbox" placeholder="Add to inbox (@claude to ask)"><button class="icon-button primary" aria-label="Add" title="Add"></button>' });
+html(inbox.lastChild, licon("plus"));
+inbox.onsubmit = async (e) => {
+  e.preventDefault();
+  const { line } = inbox, sent = line.value, button = inbox.lastChild;
+  if (button.disabled) return; // one at a time: two copies of a mention would start two agents
+  button.disabled = true;
+  try {
+    const { file } = await post("/api/notes/inbox", { text: sent }, NO_TIMEOUT); // a slow answer may still be a save
+    if (!file) return notice("Not saved.", 4000); // the demo saves nothing: the draft stays
+    if (line.value === sent) line.value = ""; // not a line typed meanwhile
+    notesFrame.src = `/notes/${file.split("/").map(encodeURIComponent).join("/")}`; // the inbox, the line on it
+  } catch (err) { notice(`Could not add it: ${err.detail || err.message}`, 6000); } finally { button.disabled = false; }
+};
+function notesPage() { // at its index each time it is opened
+  if (!$("dash-page").contains(notesFrame)) notesFrame.src = "/notes/";
+  return cardView("Notes", notesFrame, inbox);
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP
 // like every /scratch/ page), under a bar: Back, its title, and a real link out to a tab.
@@ -1511,8 +1535,8 @@ viewer.addEventListener("close", () => {
   setTimeout(unview, 300);
 });
 // A card's view: its head over `node`, built once a visit (route() empties #dash-page).
-function cardView(title, node) {
-  if (!$("dash-page").contains(node)) $("dash-page").replaceChildren(pageHead(title, licon, closePage), node);
+function cardView(title, node, ...more) {
+  if (!$("dash-page").contains(node)) $("dash-page").replaceChildren(pageHead(title, licon, closePage), ...more, node);
   return node;
 }
 // Plan usage is cached by the server; a minute is fresh enough. As it is for the Digest's card,
@@ -2751,7 +2775,7 @@ $("secret").oninput = updateComposer;
 enterSubmits($("reply-form"), (target) => $("reply").contains(target));
 bindAttach($("attach"), $("attach-file"), () => active && !sending.has(active) ? draft() : null);
 
-for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "prs-nav": "pullRequest", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "close-snooze": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
+for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "prs-nav": "pullRequest", "graph-nav": "network", "scratch-nav": "images", "notes-nav": "notebook", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "close-snooze": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
 html($("compare-nav"), `${licon("columns")}<span class="count"></span>`); // its count is Side by side's to fill
 html($("viewer-out"), licon("external") + "<span>Open in browser</span>");
 // The phone's tab bar: Sessions, home, in the middle, Usage and Scratch either end. The gauge is Dashboard's
@@ -2822,7 +2846,7 @@ $("compare-nav").onclick = inApp(sideBySide.show); // its list, not the run left
 // Settings, the docs link), shown when it is and current while it is pressed. A modal
 // dialog, so focus stays in it and returns to ☰; a tap off it, Escape or a drag left closes it.
 // It slides every way it comes and goes (settle, below), a row's place opening once it is gone.
-html($("drawer-nav"), [TABS[0], ["graph-nav", "Graph", "network"], ...TABS.slice(1), ["compare-nav", "Side by side", "columns"], ["chat", "Chat", "message"], ["live-mode", "Voice", "mic"], ["settings-open", "Settings", "settings"], ["docs", "Documentation", "book"]]
+html($("drawer-nav"), [TABS[0], ["graph-nav", "Graph", "network"], ...TABS.slice(1), ["compare-nav", "Side by side", "columns"], ["notes-nav", "Notes", "notebook"], ["chat", "Chat", "message"], ["live-mode", "Voice", "mic"], ["settings-open", "Settings", "settings"], ["docs", "Documentation", "book"]]
   .map(([via, label, glyph]) => `<button type="button" data-via="${via}">${licon(glyph)}<span>${label}</span><span class="count"></span></button>`).join(""));
 $("menu-open").onclick = (e) => {
   // One current row, the most specific pressed (rows run general to specific): Graph, not

@@ -154,6 +154,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       if (noChat !== $("chat").hidden) { $("chat").hidden = noChat; onChat(); } // the app offers Chat elsewhere too
       $("docs").hidden = !data.docs; // not live, but this is the boot capabilities fetch
       $("scratch-tab").hidden = $("scratch-nav").hidden = !data.scratch;
+      $("notes-nav").hidden = !data.notes;
     } catch { /* Retain the last confirmed capabilities during a tunnel reconnect. */ }
     finally { fetching = false; }
   }

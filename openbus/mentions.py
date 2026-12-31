@@ -46,6 +46,33 @@ def mentions(text: str) -> list[str]:
     return out
 
 
+def add_to_inbox(root: str, line: str, file: str) -> None:
+    """Append `line` (one line, its indent kept) to the folder's inbox `file`, a visible .md
+    made if missing, as a paragraph of its own, so a line starting @claude is a mention like
+    any other. Not committed: whoever works the inbox commits it with what they make of it.
+    Only that file is written: each folder on its way is opened beside the last without
+    following a link, and the file must be a plain one with no other name."""
+    text, rel = " ".join(line.splitlines()).rstrip(), Path(file)
+    if not text.strip() or "\0" in text or rel.is_absolute() or rel.suffix != ".md" \
+            or any(p.startswith(".") for p in rel.parts):
+        raise ValueError("an empty line, or an inbox that is not a .md in the notes folder")
+    at = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in rel.parts[:-1]:
+            at, was = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at), at
+            os.close(was)
+        fd = os.open(rel.name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644,
+                     dir_fd=at)
+    finally:
+        os.close(at)
+    with open(fd, "a", encoding="utf-8") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError("the inbox is not a plain file")
+        f.write(("" if not st.st_size else "\n" if os.pread(fd, 1, st.st_size - 1) == b"\n"
+                 else "\n\n") + text + "\n")
+
+
 def windows() -> int:
     """How many windows a mention started are open: the ones poll marked, whatever they
     are named now. Counted by id: tmux lists a window once for each session that shares it."""
