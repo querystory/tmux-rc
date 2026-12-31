@@ -226,3 +226,25 @@ def test_the_window_runs_the_configured_agent_on_the_request_unparsed(sock, tmp_
     tmux.run("rename-window", "-t", pane.id, "renamed")
     assert mentions.windows() == 1
     assert watcher.poll() == []
+
+
+def test_a_line_added_to_the_inbox_is_a_mention_and_nothing_else_is_written(tmp_path):
+    folder, outside = tmp_path / "notes", tmp_path / "elsewhere"
+    note(folder, "inbox/ideas.md", "# Ideas")  # no newline at its end
+    outside.mkdir()
+    (folder / "out").symlink_to(outside, target_is_directory=True)
+    (folder / "inbox" / "linked.md").symlink_to(outside / "x.md")
+    for line in ("compost bins?", "  @claude an example, indented", "@claude which beds\nget sun"):
+        mentions.add_to_inbox(str(folder), line, "inbox/ideas.md")
+    text = (folder / "inbox" / "ideas.md").read_text()
+    assert text == ("# Ideas\n\ncompost bins?\n\n  @claude an example, indented\n\n"
+                    "@claude which beds get sun\n")
+    assert mentions.mentions(text) == ["claude which beds get sun"]
+    for line, file in (("", "inbox.md"), ("a\0b", "inbox.md"), ("x", "../x.md"),
+                       ("x", ".git/x.md"), ("x", "/tmp/x.md"), ("x", "inbox.txt")):
+        with pytest.raises(ValueError):
+            mentions.add_to_inbox(str(folder), line, file)
+    for file in ("out/x.md", "inbox/linked.md"):
+        with pytest.raises(OSError):
+            mentions.add_to_inbox(str(folder), "x", file)
+    assert list(outside.iterdir()) == []

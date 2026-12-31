@@ -288,3 +288,51 @@ def test_scratch_is_off_unless_configured(tmp_path):
     # Empty rather than absent: the daemon loads .env without overriding, so an operator
     # who enabled scratch there would otherwise switch it back on under this test.
     assert _probe({"TMUXRC_SCRATCH_DIR": ""}, tmp_path)[:3] == [404, 404, 404]
+
+
+
+NOTES = """
+from fastapi.testclient import TestClient
+from openbus import server
+c = TestClient(server.app, follow_redirects=False)
+page = c.get("/notes/")
+add = lambda text: c.post("/api/notes/inbox", json={"text": text})
+saved = add("@claude which beds\\nget sun")
+print(int(c.get("/api/version").json()["notes"] is not False), page.status_code,
+      int("<h1" in page.text and "Garden" in page.text),
+      int(page.headers.get("content-security-policy") == server.scratch.SANDBOX),
+      c.get("/notes/.private/config").status_code, c.get("/notes/%2e%2e/secret.txt").status_code,
+      c.get("/notes/hidden.md").status_code + c.get("/notes/%2e%2e/notes/index.md").status_code,
+      int(c.get("/notes/%2e%2e/x").headers.get("content-security-policy")
+          == server.scratch.SANDBOX),
+      add("   ").status_code,
+      saved.status_code, int(saved.json().get("file") == "inbox.md"))
+root = server.Path(server._notes_dir or ".")
+if server._notes_dir and not root.is_dir():  # a folder that appears is served at once
+    root.unlink(missing_ok=True)  # a file where it should be, or nothing
+    root.mkdir()
+    (root / "index.md").write_text("# Garden")
+print(c.get("/notes/").status_code)
+"""
+
+
+def test_notes_are_read_only_but_for_the_inbox_and_absent_unless_set(tmp_path):
+    notes = tmp_path / "notes"
+    (notes / ".private").mkdir(parents=True)
+    (notes / ".private" / "config").write_text("[core]")
+    (notes / "hidden.md").symlink_to(notes / ".private" / "config")
+    (notes / "index.md").write_text("# Garden")
+    (notes / "404.html").write_text("<script>/* runs only sandboxed */</script>")
+    (tmp_path / "secret.txt").write_text("outside")
+
+    def probe(folder, **env):
+        return _probe({"TMUXRC_MENTIONS_DIR": folder, "TMUXRC_NOTES_INBOX": "",
+                       "TMUXRC_TARGET": "", **env}, tmp_path, NOTES)
+
+    assert probe(str(notes)) == [1, 200, 1, 1, 404, 404, 808, 1, 400, 200, 1, 200]
+    assert (notes / "inbox.md").read_text() == "@claude which beds get sun\n"
+    # off, in single-pane mode, and served once a folder not there yet appears
+    off, single = probe(""), probe(str(notes), TMUXRC_TARGET="work:0")
+    assert off[:3] == single[:3] == [0, 404, 0] and off[9] == single[9] == 405  # no route
+    for later in (probe(str(tmp_path / "secret.txt")), probe(str(tmp_path / "later"))):
+        assert later[:2] == [1, 404] and later[-1] == 200

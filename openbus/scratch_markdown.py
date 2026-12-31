@@ -206,21 +206,31 @@ class Files(StaticFiles):
     an archived folder and a new one of the same name."""
 
     def __init__(self, *, web: Path, pending=lambda _name: None, updating=lambda _name: None,
-                 **kwargs):
+                 archive: bool = True, **kwargs):
         super().__init__(**kwargs)
-        self.web, self.pending, self.updating = web, pending, updating
+        self.web, self.pending, self.updating, self.archive = web, pending, updating, archive
+
+    async def check_config(self):
+        """A folder not there yet, or a file where it should be (notes): each lookup 404s
+        until it is one."""
 
     def lookup_path(self, path):
-        parts = Path(path).parts
-        archived = parts[:1] == (ARCHIVE,)
-        if any(part.startswith(".") for part in parts[archived:]):
+        if not os.path.isdir(self.directory):
             return "", None
-        if parts and not archived and not os.path.lexists(Path(self.directory, parts[0])):
+        parts = Path(path).parts
+        archived = self.archive and parts[:1] == (ARCHIVE,)
+        if any(part.startswith(".") for part in parts[archived:]):  # a .. too: the CSP goes
+            return "", None  # by the URL's normalized path, which a .. could take elsewhere
+        if parts and self.archive and not archived \
+                and not os.path.lexists(Path(self.directory, parts[0])):
             path = f"{ARCHIVE}/{path}"  # archived, or nothing: its old link still serves
         full, st = super().lookup_path(path)
         if st is None and Path(path).name == "index.html":
-            return super().lookup_path(path.removesuffix("html") + "md")
-        return full, st
+            full, st = super().lookup_path(path.removesuffix("html") + "md")
+        # Hidden is judged where the file is (StaticFiles resolves links), so no link reaches one.
+        inside = Path(os.path.relpath(full, os.path.realpath(self.directory))).parts if st else ()
+        skip = self.archive and inside[:1] == (ARCHIVE,)
+        return ("", None) if any(p.startswith(".") for p in inside[skip:]) else (full, st)
 
     async def get_response(self, path, scope):
         response = await self._response(path, scope)
