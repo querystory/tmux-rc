@@ -210,10 +210,10 @@ Two conventions worth knowing before you hit them:
   tables and short guard ladders in this repo are deliberate, and reflowing them would
   bury real diffs under whitespace churn.
 
-Complexity rules (C901, PLR0911/0912/0915) are off: dozens of functions exceed them
-(`uv run ruff check --select C901,PLR0911,PLR0912,PLR0915 openbus docs-site` lists them),
-and that refactor belongs in its own PRs rather than inside a lint change. Issue #205
-tracks turning them back on.
+Complexity rules (C901, PLR0911/0912/0915) are off in `ruff check .` while existing
+functions are refactored (issue #205), but `tests/test_complexity_ratchet.py` holds the
+finding count in `openbus/` to a baseline that only goes down (`uv run ruff check --select
+C901,PLR0911,PLR0912,PLR0915 openbus` lists them); raising it is a diff a reviewer must accept.
 
 ## Classifier / prompt changes
 

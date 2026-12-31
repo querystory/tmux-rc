@@ -125,9 +125,9 @@ ignore = [
   "UP042",     # str+Enum -> StrEnum needs a migration; revisit later
 
   # ── tmux-rc only ───────────────────────────────────────────────────────────
-  # Complexity limits. Dozens of functions exceed these today (`ruff check --select
-  # C901,PLR0911,PLR0912,PLR0915 openbus` lists them); that refactor is issue #205's,
-  # and the rules come back on when it lands.
+  # Complexity limits. Off globally while existing functions are refactored (issue #205),
+  # but tests/test_complexity_ratchet.py holds openbus/ to a baseline that only goes down
+  # (`ruff check --select C901,PLR0911,PLR0912,PLR0915 openbus` lists them).
   "C901",      # Cyclomatic complexity
   "PLR0911",   # Too many return statements
   "PLR0912",   # Too many branches
