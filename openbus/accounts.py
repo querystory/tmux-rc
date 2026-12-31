@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent_history, antigravity, google_quota, plan_usage, tmux
+from . import agent_history, animations, antigravity, google_quota, plan_usage, tmux
 from .expunge import _FILES, Refused, Session, _registration, config_dir
 from .expunge import open_files as _open_files
 from .plan_usage import ENV
@@ -129,7 +129,7 @@ _CODEX_SEEN: dict[Path, tuple[float, bool]] = {}  # dir -> (when answered, the a
 CODEX_FRESH = 3.0  # seconds a `codex login status` answer is kept
 
 
-def _codex_logins(dirs: list[Path]) -> dict[Path, bool]:
+def codex_logins(dirs: list[Path]) -> dict[Path, bool]:
     """Whether Codex itself says each dir is signed in. Its login may live in the OS keyring
     (cli_auth_credentials_store), where no file shows it; `codex login status` sees both.
     The stale ones are asked at once (up to 8, a bound on processes), so a pass waits about
@@ -255,7 +255,7 @@ def _profiles(pane_dirs) -> list[dict]:
     used, dirty, out = {e.get("color") for e in store.values()}, False, []
     ask = [Path(c) for c, t in found.items() if t == "codex" and not store.get(c, {}).get("hidden")
            and not (Path(c) / "auth.json").exists()]
-    codex_says = _codex_logins(ask)
+    codex_says = codex_logins(ask)
     for config, provider in found.items():
         entry = store.get(config, {})
         if entry.get("hidden"):  # before identity(): a forgotten dir costs no codex call
@@ -277,6 +277,7 @@ def _profiles(pane_dirs) -> list[dict]:
                     # agy's setting, per dir: leaving the login's Google One AI credits unused.
                     **({"credits_off": True} if provider == "antigravity"
                        and google_quota.credits_off(config) else {}),
+                    **({"animated": True} if ident and animations.on(provider, config) else {}),
                     **(ident or {"who": "", "plan": ""})})
     if dirty:
         _save(store)
@@ -413,20 +414,23 @@ def _add(provider: str, config: str, label: str, link: list[str]) -> dict:
     return {"dir": str(path), "existed": existed, "linked": linked}
 
 
-def edit(config: str, label: str | None = None, *, forget: bool = False) -> None:
-    """Rename (the label only) or forget a profile. Forgetting only drops it from the
-    list (and from sessions' defaults): the dir, its login and its transcripts stay on
-    disk."""
+def edit(config: str, label: str | None = None, *, forget: bool = False,
+         still: bool = False) -> None:
+    """Rename (the label only) or forget a profile, or turn its agent's animations off
+    (`still`). Forgetting only drops it from the list (and from sessions' defaults): the dir,
+    its login and its transcripts stay on disk."""
     with _LOCK:
-        _edit(config, label, forget=forget)
+        _edit(config, label, forget=forget, still=still)
 
 
-def _edit(config: str, label: str | None, *, forget: bool) -> None:
+def _edit(config: str, label: str | None, *, forget: bool, still: bool) -> None:
     profile = find(config)
     if profile is None:
         raise LookupError("unknown account")
     if forget and profile["default"]:
         raise ValueError("the default account can't be removed")
+    if still:
+        animations.turn_off(profile["provider"], profile["dir"])
     store = load()
     entry = store.setdefault(profile["dir"], {"provider": profile["provider"]})
     if forget:
