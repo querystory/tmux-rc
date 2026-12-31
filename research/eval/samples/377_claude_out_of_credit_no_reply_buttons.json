@@ -1,0 +1,13 @@
+{
+  "description": "Synthetic: Claude Code's account is out of credit, so each message comes back as the tool's own billing error and never reaches the model. Blocked as no_credit, with no reply buttons at all: the notice names no command to type here, and \"Yes, add credits\" sent to the agent would do nothing.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ add a CSV export to the seed-swap ledger\n  ⎿  API Error: Your credit balance is too low to continue. Add credits in your account's\n     billing settings, then try again.\n\n❯ try again please\n  ⎿  API Error: Your credit balance is too low to continue. Add credits in your account's\n     billing settings, then try again.\n\n──────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/seed-swap on main | Sonnet 5 | session: +0/-0 lines · 6% ctx · 3m\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "quota_blocked",
+    "block": "no_credit",
+    "buttons": [],
+    "headline": "Out of credit: add credits in billing settings before Claude Code can continue",
+    "offers": null
+  }
+}

@@ -21,7 +21,7 @@ try { const saved = JSON.parse(localStorage.getItem(KEY)); if (saved?.fold && sa
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch {} };
 
 const rank = (p) => needsYou(p) ? 0 : isRunning(p) ? 1 : isSnoozed(p) ? 2 : isRecent(p) ? 3 : 4;
-export const SHOW = { attention: "Needs you", working: "Working", blocked: "Quota blocked", snoozed: "Snoozed", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
+export const SHOW = { attention: "Needs you", working: "Working", blocked: "Blocked", snoozed: "Snoozed", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
 const STATES = [["run", "working"], ["blocked", "blocked"], ["snoozed", "snoozed"], ["done", "finished"], ["stale", "stale"], ["idle", "idle"]].map(([id, f]) => [id, SHOW[f], (p, now) => FILTERS[f](p, now)]); // explicit now: never array index
 export const SORTS = { updated: "Last activity", session: "Session order" }; // app.js keeps the choice
 const HOVER_MS = 350;
@@ -416,9 +416,10 @@ export function setupSidebar(ctx) {
   function list(subset, query) {
     shown = groups(subset, query, ctx.sort());
     // A folded group still shows the open pane, so the selection never disappears. A pane
-    // with offers to tap is a card in any group, as Needs you is.
+    // with offers to tap (a command, or a reply such as a blocked pane's "/login") is a card
+    // in any group, as Needs you is.
     // Searching, a Needs-you pane the search misses is a row: the matches stay in reach.
-    const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0) }))];
+    const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0 || ctx.answers(null, p).length > 0) }))];
     reconcile(root, shown.flatMap(of), (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : `g:${i.g.id}`,
       (i) => i.p ? row(i.card) : head(i.g), (node, i) => i.p ? updateRow(node, i) : updateHead(node, i.g));
     fitAll();

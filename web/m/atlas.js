@@ -1,7 +1,7 @@
 import { atlasCharts, fleetChart, latestAverage, shownStates, unchanged } from './atlas-charts.js';
 import { needsYou, isSnoozed, markWorking, modelProvider, paneName, AGENT_TOOLS } from './pane-model.js';
 
-export const STATES = ['Needs you', 'Running', 'Idle', 'Unknown', 'Compacting', 'Waiting', 'Quota blocked'];
+export const STATES = ['Needs you', 'Running', 'Idle', 'Unknown', 'Compacting', 'Waiting', 'Blocked'];
 const sum = rows => rows.some(row => row == null) ? null : STATES.map((_, i) => rows.reduce((n, row) => n + (row[i] || 0), 0));
 // A pane's own state, as history.py records it: one idle while its subagents work stays Idle
 // here, since those agents are counted beside it.
@@ -11,7 +11,7 @@ const toolOf = p => p.tool || 'other';
 // filter to: they still count under All, but get no chip of their own.
 const isAgent = tool => tool && tool !== 'unknown' && tool !== 'other';
 // The running count the goal is about, as the Running tab counts it (isRunning): Running,
-// Compacting, and Waiting on external work; never Quota blocked, which waits on nothing it can do.
+// Compacting, and Waiting on external work; never Blocked, which waits on nothing it can do.
 const running = n => n[1] + (n[4] || 0) + (n[5] || 0);
 const RANGES = ['24h', '3d', '7d', '30d'], AVERAGES = ['1d', '3d', '7d'];
 // What every chart counts: each pane once plus its visible background agents (sub-agents,

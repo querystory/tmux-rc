@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 HEARTBEAT = 60
 COVERAGE = 120
 VISITS = 200  # the drawer shows a handful; this many outlast the panes and folders now gone
-STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Quota blocked")
+STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Blocked")
 MAX_SPAN = 90 * 86400  # bounds a request; the database itself is never pruned
 GOAL_KEY = "running_goal"
 USAGE_KEEP = 8 * 86400  # plan_usage keeps raw samples this long, then one an hour: see record_usage
@@ -310,7 +310,7 @@ def _hash_inventory_payloads(db) -> None:
 MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots,
               _add_checkpoints, _add_plan_usage, _index_plan_usage, _index_plan_usage_resets,
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
-              partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Quota blocked, state 6
+              partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Blocked, state 6
               _add_snoozes, _hash_inventory_payloads)
 
 
