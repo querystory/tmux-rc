@@ -9,6 +9,7 @@ import threading
 import time
 from html import unescape
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -813,6 +814,114 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     os.utime(tmp_path / "status" / "thumb.webp", (now + .5, now + .5))  # shot again: a new URL
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert made[0]["thumb"] == f"status/thumb.webp?v={shot().st_mtime}"
+    # Scratch unreadable (a stale mount, say): no pages, not a 500.
+    monkeypatch.setattr(scratch.os, "scandir", lambda _p: (_ for _ in ()).throw(OSError(116, "")))
+    assert scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"]) == []
+
+
+def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
+    """The search takes a minute on a busy daemon, longer than the app waits for Links:
+    the pages known answer at once, one the search finds joins at the next ask, and only
+    folders that may be the pane's are read."""
+    found = threading.Event()
+    monkeypatch.setattr(agent_history, "writers", lambda _pattern, due: (
+        found.wait(5), {n: {"session_id": "s1"} for n in ("late", "bare") if n in due})[1])
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
+    _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
+    late = _folder(tmp_path, "late", time.time() - 30, {"pane": "%4"})  # its writer runs in %9
+    _folder(tmp_path, "bare", time.time() - 90)  # no meta.json: read, its author searched for
+    old = time.time() - 3 * 86400  # its meta.json days older than its page, its first search missed
+    os.utime(late / "meta.json", (old, old))
+    scratch._missed[("late", late.stat().st_ino, "")] = time.time() - 2 * scratch._RETRY
+    _folder(tmp_path, "theirs", time.time() - 60, {"pane": "%4", "agent_session": "s2"})
+    read, real = [], scratch.read
+    monkeypatch.setattr(scratch, "read", lambda root, f, files=None: read.append(f.name)
+                        or real(root, f, files))
+    states = [{"pane_id": p, "session": "s", "window_name": "w"} for p in ("%9", "%4")]
+
+    def links() -> list[str]:
+        made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+        return [m["href"] for m in made]
+    start = time.monotonic()
+    assert links() == ["mine/"]
+    assert time.monotonic() - start < 2
+    found.set()
+    _searched()
+    assert links() == ["late/", "mine/", "bare/"]
+    assert {c["name"]: c["session"] for c in scratch.makers(tmp_path)}["late"] == "s1"  # saved
+    assert "theirs" not in read  # another session's, in another pane
+
+
+def test_makers_never_keeps_a_claim_read_without_a_meta_json(tmp_path, monkeypatch):
+    """One written between its stat and its read is not kept for the folder rebuilt bare."""
+    folder = _folder(tmp_path, "page", time.time(), {"agent_session": "s1"})
+    real = os.stat
+    monkeypatch.setattr(scratch.os, "stat", lambda p, *a, **k: (_ for _ in ()).throw(
+        FileNotFoundError(p)) if str(p).endswith("meta.json") else real(p, *a, **k))
+    scratch.makers(tmp_path)  # meta.json "written" after the stat found none
+    monkeypatch.setattr(scratch.os, "stat", real)
+    (folder / "meta.json").unlink()
+    assert [c["session"] for c in scratch.makers(tmp_path)] == [None]
+
+
+def test_a_page_whose_meta_json_is_a_link_loop_is_still_searched_for(tmp_path, monkeypatch):
+    """It reads as a page with no meta.json, so Links reads it for its author too."""
+    folder = _folder(tmp_path, "loop", time.time() - 60)
+    (folder / "meta.json").symlink_to("meta.json")
+    (tmp_path / "loose").write_text("")  # no folder: its meta.json fails to stat too
+    _folder(tmp_path, ".hidden", time.time(), {"pane": "%9"})  # never a page: not even listed
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {"loop": {"session_id": "s1"}})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "running": {"tmux_pane": "%9"}} for sid in ids})
+    assert [c["name"] for c in scratch.makers(tmp_path)] == ["loop"]
+    states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
+    who = (states, [], lambda e: e["running"]["tmux_pane"])
+    scratch.made_by(tmp_path, "%9", *who)
+    _searched()
+    assert [m["href"] for m in scratch.made_by(tmp_path, "%9", *who)] == ["loop/"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails):
+    """A liveness scan can take seconds to fail: resolve asks for none made_by asked for,
+    a writer known only in memory included (a pending page's, its author), never one of an
+    earlier update, and one found meanwhile joins at the next ask."""
+    asked, indexed = [], []
+
+    def get_many(ids):
+        asked.append(ids)
+        scratch._found[late] = "s9"  # another ask's search ends meanwhile: joins at the next
+        return None if fails else {sid: {"session_id": sid, "running": {"tmux_pane": "%9"}}
+                                   for sid in ids}
+    monkeypatch.setattr(agent_history, "get_many", get_many)
+    monkeypatch.setattr(agent_history, "indexed", lambda ids: indexed.extend(ids) or {})
+    _folder(tmp_path, "late", time.time() - 20, {"pane": "%4"})
+    late = scratch._key(scratch.read(tmp_path, tmp_path / "late"))
+    _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9", "agent_session": "s1"})
+    _folder(tmp_path, "revised", time.time() - 90, {  # its reviser's while updating
+        "pane": "%9", "agent_session": "s0", "updating": "the chart"})
+    revised = scratch.read(tmp_path, tmp_path / "revised")
+    monkeypatch.setitem(scratch._found, scratch._key(revised), "s2")
+    monkeypatch.setitem(scratch._found, (*scratch._key(revised)[:2], revised["since"] - 9), "s3")
+    _folder(tmp_path, "rebuilt", time.time() - 30, {"pane": "%4", "updating": "the map"})
+    (tmp_path / "rebuilt" / "index.html").unlink()  # pending: its author's, held in memory
+    monkeypatch.setitem(scratch._found, scratch._key(scratch.read(tmp_path, tmp_path / "rebuilt")),
+                        "s4")
+    states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
+    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    hrefs = ["rebuilt/"] * (not fails) + ["mine/", "revised/"]
+    assert [m["href"] for m in made] == hrefs
+    assert asked == [["s1", "s2", "s4"]]
+    assert "s9" not in indexed
+    # With the watcher's listing in memory, every folder is taken from it, none read again.
+    listing = scratch.items(tmp_path, fresh=True)
+    monkeypatch.setattr(scratch, "_active_index", lambda _root: SimpleNamespace(
+        try_listing=lambda: listing))
+    monkeypatch.setattr(scratch, "makers", None)
+    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    assert [m["href"] for m in made] == ["late/"] * (not fails) + hrefs
+    assert asked[1:] == [["s1", "s2", "s4", "s9"]]
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
