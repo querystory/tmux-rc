@@ -8,17 +8,20 @@ import path from "node:path";
 import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
-
-test("an open page says it is being updated until it is done, its agent stops or nothing answers", { skip: !demo && "no Playwright" }, async (t) => {
-  const api = await demo.startDemo();
-  t.after(() => api.close());
+const folders = (api) => { // the demo's scratch dir, written to as an agent does
   const run = path.resolve(tmpdir(), `tmux-rc-demo-${process.pid}-${new URL(api.base).port}`);
   const root = path.join(run, readdirSync(run).find((name) => name.startsWith("scratch-")));
   const write = (name, file, body) => { // whole, as an agent's json.dump nearly is
     mkdirSync(path.join(root, name), { recursive: true });
     writeFileSync(path.join(root, name, ".new"), body); renameSync(path.join(root, name, ".new"), path.join(root, name, file));
   };
-  const meta = (name, fields) => write(name, "meta.json", JSON.stringify({ title: "Garden plan", pane: "%5", ...fields }));
+  return { root, write, meta: (name, fields) => write(name, "meta.json", JSON.stringify({ title: "Garden plan", pane: "%5", ...fields })) };
+};
+
+test("an open page says it is being updated until it is done, its agent stops or nothing answers", { skip: !demo && "no Playwright" }, async (t) => {
+  const api = await demo.startDemo();
+  t.after(() => api.close());
+  const { root, write, meta } = folders(api);
   for (const [size, viewport] of [["desktop", demo.WIDE], ["phone", demo.PHONE]]) await t.test(size, async () => {
     write("garden", "index.html", "<p>Beds as of March"); meta("garden", { updating: "Adding the spring beds" });
     write("notes", "index.md", "# Notes"); meta("notes", { title: "Notes", updating: "More notes" });
@@ -112,4 +115,46 @@ test("an open page says it is being updated until it is done, its agent stops or
     assert.equal(await line.isVisible(), false);
     await page.close();
   });
+});
+
+// A page landing in place of its placeholder, or an edit Auto-reload takes (found on disk, or offered
+// once by an updating page whose version says nothing new), waits while a
+// message is being written in the viewer's box (focused, or holding a draft): a fresh frame took the
+// box's focus mid-word. Once the box is left empty, it reloads.
+for (const kind of ["placeholder", "edit", "offer"]) test(`a ${kind}'s reload waits for the message being written`, { skip: !demo && "no Playwright" }, async (t) => {
+  const api = await demo.startDemo();
+  t.after(() => api.close());
+  const { write, meta } = folders(api), name = `held-${kind}`;
+  if (kind === "placeholder") meta(name, { title: "Seed list" }); // pending: no page yet
+  else write(name, "r.html", kind === "edit" ? "<p>Rows" : "<script>addEventListener('message', (e) => e.data === 'offer' && parent.postMessage({ reload: 'offer' }, '*'));</script>R"), meta(name, { title: "Seed list" }); // as scratch_ask.js offers
+  let versioned;
+  const page = await api.open(demo.WIDE, "light", `#view=scratch&open=/scratch/${name}/${kind === "placeholder" ? "" : "r.html"}`, undefined, async (p) => {
+    await p.clock.install();
+    await p.route(`**/api/scratch/${name}/pane*`, (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
+    if (kind === "offer") await p.route(`**/api/scratch/${name}/version*`, (route) => route.fulfill({ json: { version: "same" } }));
+    versioned = p.waitForResponse(`**/api/scratch/${name}/version*`); // its first version, before the edit
+  });
+  const auto = (on) => page.evaluate((checked) => { const box = document.getElementById("viewer-auto"); box.checked = checked; box.dispatchEvent(new Event("change")); }, on);
+  await auto(kind !== "placeholder"); // a page landing is not Auto-reload's to hold back
+  const box = page.locator("#viewer-reply"), tick = async () => { await page.clock.fastForward(5000); await page.waitForTimeout(400); };
+  const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
+  await versioned; await box.waitFor(); await box.click(); await page.waitForTimeout(200);
+  const shown = await frame(), landed = page.frameLocator("#scratch-viewer iframe").getByText("Landed");
+  if (kind === "placeholder") { // landed: the placeholder's next ask says so
+    const told = page.waitForResponse((r) => r.url().includes(`/${name}/?seen=`));
+    write(name, "index.html", "<p>Landed"); await tick(); await told;
+  } else if (kind === "edit") write(name, "r.html", "<p>Rows and beds");
+  else await page.evaluate(() => document.querySelector("#scratch-viewer iframe").contentWindow.postMessage("offer", "*"));
+  await tick(); await tick(); // focused, empty
+  assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
+  await page.keyboard.type("hello"); await page.evaluate(() => document.activeElement.blur());
+  await tick(); await tick(); // a draft, left
+  assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
+  assert.equal(await box.textContent(), "hello");
+  if (kind !== "placeholder") { await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); await auto(true); assert.equal(await page.locator("#viewer-reload").isVisible(), false); } // on again: Auto-reload's
+  await box.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
+  await page.evaluate(() => document.activeElement.blur());
+  for (let i = 0; i < 6 && await frame() === shown; i++) await tick();
+  assert.notEqual(await frame(), shown);
+  if (kind === "placeholder") await landed.waitFor();
 });

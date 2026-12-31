@@ -954,7 +954,7 @@ addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
-  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadViewer(); // an updating page or a placeholder (viewerFrame)
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadOrHold("page"); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -996,33 +996,43 @@ const viewer = $("scratch-viewer");
 // sandboxed for every later document, so only the page opened can ask to send (askSend) or post
 // at all. A token for the page could be handed on, and the next page can post before its load.
 // Not sooner: WebKit (Safari) applies the attribute to the navigation under way, the page's own.
-// A page that reloads itself (a placeholder, an updating page: scratch_ask.js says so as it does)
-// gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
+// A page whose content changed (a placeholder, an updating page: scratch_ask.js says so and leaves
+// the reload to the viewer) gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
 // for an update (checkUpdate), scrolled as it was and, a page that says its hash (a mock's
 // options), named with it.
 function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; if (viewerHeld) viewerHeld = false, viewerVersion = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
   if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
-  viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
+  viewerVersion = null; viewerHeld = false; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
 const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo) findMaker(src); };
+// Not on its own while a message is being written below it: the fresh frame takes the box's focus
+// (WebKit) and the next keystrokes are lost. It is held, and checkUpdate reloads it once the box is
+// left, empty. What is held: "page", a placeholder's landing, or "update", Auto-reload's.
+const reloadOrHold = (what) => {
+  const form = $("viewer-form"), draft = !form.hidden && [...viewerDrafts.values()].find((d) => form.contains(d.editor)); // a pasted image alone is a draft too
+  viewerHeld = !!draft && (draft.editor.contains(document.activeElement) || draft.segments().length > 0) && what;
+  return viewerHeld || reloadViewer();
+};
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
-// and with Auto-reload checked (remembered on this device) the page reloads at once.
-let viewerVersion = null;
+// and with Auto-reload checked (remembered on this device) the page reloads at once, or once no
+// message is being written below it (reloadOrHold).
+let viewerVersion = null, viewerHeld = false;
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
-  if (available && $("viewer-auto").checked) return reloadViewer();
-  $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
+  const auto = available && $("viewer-auto").checked; // Auto-reload's to take, so no offer
+  $("viewer-reload").hidden = !available || auto; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
+  if (auto) reloadOrHold("update");
 }
 // Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
 // It spins only while that is known: not once its agent has stopped, nor after two asks
@@ -1039,15 +1049,16 @@ async function checkUpdate() {
   const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
-  if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
+  const loads = frame.loads, archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch((e) => ({ status: e.status })), { version } = answer; // finding its agent can take 10s on a busy host
+  if (frame !== viewer.querySelector("iframe") || frame.loads > Math.max(loads, 1)) return; // another page meanwhile (its first load is this one's)
   if (turn < pollHeard) return; // one asked since was answered first
   pollHeard = turn;
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
+  if (version) paintPublish(answer);
+  if (viewerHeld && (version || (viewerHeld === "page" && answer.status === 404))) return reloadOrHold(viewerHeld); // the server answered (a placeholder's folder: 404)
   if (!version) return; // no answer
-  paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
@@ -1078,7 +1089,8 @@ $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown no
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
   store("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : "");
-  paintUpdate(!$("viewer-reload").hidden);
+  const held = viewerHeld === "update"; if (held) viewerHeld = false;
+  paintUpdate(held || !$("viewer-reload").hidden); // held, unchecked: offered instead
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
