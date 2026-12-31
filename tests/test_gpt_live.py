@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -1235,3 +1236,17 @@ def test_an_audio_rate_limit_does_not_end_the_session():
     s = session([limited, voice])
     asyncio.run(drain(s))
     assert [m["type"] for m in s.browser.messages] == ["audio"]
+
+
+def test_hints_are_built_off_the_event_loop_and_none_sent_once_closed():
+    async def run():
+        s, threads = session(), []
+        s._hints = lambda: threads.append(threading.current_thread()) or {"%1": "news"}
+        await s.send_context("[tmux update] something")
+        s.closing = True
+        await s._hint("late")
+        return s, threads
+
+    s, threads = asyncio.run(run())
+    assert threads and threading.main_thread() not in threads
+    assert [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"] == ["news"]

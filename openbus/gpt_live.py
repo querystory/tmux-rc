@@ -557,7 +557,7 @@ class Session:
         # hint per update (after a restart every pane changes, and a hint each overran
         # GPT-Live's too_many_pending_appends); what does not fit is counted, as the
         # backend's prompt has every pane.
-        hints = self._hints()
+        hints = await asyncio.to_thread(self._hints)  # every pane's block: off the loop
         news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
             f"[tmux update] Pane {pane} is no longer present."
             for pane in self.pane_hints.keys() - hints.keys()]
@@ -635,7 +635,10 @@ class Session:
 
     async def _hint(self, content):
         """One quiet hint to the voice, recorded: GPT-Live has surfaced a hint's text as the
-        user's own transcript, and only the recording can show which hint it was."""
+        user's own transcript, and only the recording can show which hint it was. None once
+        the call closes: the hints are built in a thread, which may finish after."""
+        if self.closing:
+            return
         self.meter.rec.event("hint", text=content)
         await self.send({"type": "session.thinking.append", "delegation_id": None,
                          "content": content})
