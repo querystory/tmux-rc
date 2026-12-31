@@ -633,6 +633,121 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
     assert not w.is_snoozed("%4")
 
 
+def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """docs/design/ask-log.md: one row per showing, no words. A new ask ends the one before
+    at the moment it appears; an unread screen changes nothing; a reply from here marks the
+    showing it went to, keeping only a guarded answer's key; a restart carries an open
+    showing on, and ends one whose pane is gone at its last sight."""
+    from openbus import watcher as watcher_mod
+
+    clock = [0.0]
+    monkeypatch.setattr(watcher_mod, "time", SimpleNamespace(
+        time=lambda: clock[0], monotonic=time.monotonic, sleep=time.sleep))
+    h = History(_private_db(tmp_path))
+    screen = "Approve deploy?\n1. Yes\n2. No"
+    pane = SimpleNamespace(id="%4", pid="100")
+    monkeypatch.setitem(server.app.state._state, "history", h)
+    monkeypatch.setattr(tmux, "find_pane", lambda _pid: pane)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *_a, **_kw: screen)
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, guard=None, **_kw: guard and guard())
+    client = TestClient(server.app)
+
+    def start(panes: list) -> Watcher:
+        w = _restarted(h, panes)
+        w._parse_valid["%4"] = True
+        monkeypatch.setitem(server.app.state._state, "watcher", w)
+        return w
+
+    def show(at: float, **card) -> None:  # parsed from `screen` since the last input
+        clock[0], w._birth["%4"] = at, "100"
+        q = _waiting_state(**card)["question"]
+        w._publish_states([{**_waiting_state(**card), "frame": w.frame_fp(screen, q),
+                            "input_generation": w.pane_input_generation("%4"),
+                            "state_since": 5.0}], record_history=False)
+
+    def send(keys: str, enter: bool = False, *, answer: bool = False) -> None:
+        s = w.states[0]
+        token = ":".join((push.contract(s, "100")[0], str(s["input_generation"]), s["frame"]))
+        r = client.post("/api/panes/%254/send", json={
+            "keys": keys, "enter": enter, "literal": True,
+            **({"question": token} if answer else {})})
+        assert r.status_code == 200, r.text
+
+    def rows() -> list[tuple]:  # as a routine publish leaves them, no flush of their own
+        return [(r["asked"], r["ended"], r["here"], r["option"]) for r in h.asks(0, 2e9)]
+
+    w = start([pane])
+    show(10)
+    send("1")  # pressed in the terminal: a keystroke, not an answer
+    show(11)
+    assert rows() == [(10, None, 0, None)]
+    send("1", answer=True)
+    show(20, activity="running", waiting_on=None)
+    show(30, prompt="Deploy staging too?")
+    send("ship it, then tell me", enter=True)
+    send("and the docs", enter=True)  # a second reply to it: still one showing
+    show(32)  # the first question again: a showing of its own
+    send("yes, ship it", enter=True, answer=True)  # guarded, yet words: no key kept
+    show(40, options=["Yes", "No", "Later"])  # new choices, the waiting clock unmoved
+    card = w.states[0]
+    for drawn in ({"activity": "unknown", "parse_ok": False},  # an unread screen
+                  {"activity": "running", "unconfirmed": {"prompt": "Next?"}},  # a flicker
+                  {"activity": "running", "unconfirmed": None}):  # one with no question
+        w._publish_states([{**card, **drawn}], record_history=False)
+    w._publish_states([card], record_history=False)
+    w._state["%4"] = {**card, "question": {"prompt": "Cached?"}}  # a read not yet published
+    w.drop_question("%4", "Cached?")  # answered: only that read's question is taken off
+    assert w.shown_ask("%4")["asked"] == 40
+    assert rows() == [(10, 20, 1, "1"), (30, 32, 1, None), (32, 40, 1, None),
+                      (40, None, 0, None)]
+    shown = client.get("/api/history/asks?window=90d").json()["asks"]
+    assert [r["asked"] for r in shown] == [40]  # long ago, but still waiting
+
+    asyncio.run(w.stop())
+    w = start([pane])
+    show(60, options=["Yes", "No", "Later"])  # still up after the restart: carried on
+    w.drop_question("%4", "Approve deploy?")  # the dashboard took the answer off the card
+    send("", enter=True)  # so a terminal Enter now answers nothing
+    show(61, options=["Yes", "No", "Later"])  # and asked again: a showing of its own
+    assert rows()[3:] == [(40, 60, 0, None), (61, None, 0, None)]
+    send("1", answer=True)
+    show(62, options=["Yes", "No", "Later"])
+    assert rows()[3:] == [(40, 60, 0, None), (61, None, 1, "1")]
+    w._forget("%4")  # the pane closed
+    w._publish_states([], record_history=False)
+    assert rows()[4] == (61, 62, 1, "1")
+    text = json.dumps(h.asks(0, 2e9))
+    assert "Approve deploy?" not in text and "tell me" not in text
+
+    show(80)  # open when the daemon stops; its pane is gone by the next start
+    asyncio.run(w.stop())
+    h.record([{"pane_id": "%4", "activity": "waiting"}], "srv-1", 85, births={"%4": "100"})
+    w = start([])
+    w._publish_states([], record_history=False)
+    assert rows()[5] == (80, 85, 0, None)  # its pane's last sight
+    show(90)  # one more left open, whose pane then closes before any read of it
+    asyncio.run(w.stop())
+    w = start([pane])
+    w._server = None  # in a tick that could not look the server up
+    w._forget("%4")
+    w._publish_states([], record_history=False)
+    assert rows()[6][:2] == (90, 90)
+    w = start([pane])
+    show(92)  # and one the next daemon finds with no tmux server up, as after a reboot
+    asyncio.run(w.stop())
+    monkeypatch.setattr(tmux, "server_running", lambda: False)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "boot-2:0")
+    clock[0] = 94
+    Watcher(None, use_llm=False, history=h)._tick()
+    assert rows()[7][:2] == (92, 92)
+    w = start([pane])
+    w.target = "%4"  # one pane watched: no log, its view cannot tell closed from unwatched
+    show(95)
+    asyncio.run(w.stop())
+    assert len(rows()) == 8
+
+
 def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):

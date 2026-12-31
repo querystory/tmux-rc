@@ -307,6 +307,18 @@ def _hash_inventory_payloads(db) -> None:
                "FROM snapshot_intervals JOIN inventory_payloads ON payload_id=id")
 
 
+def _add_asks(db) -> None:
+    # One row per Needs-you ask: when it came and ended, and whether the answer went from
+    # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md. Not a
+    # migration step: run by every read and write of the log, so a disk too full to create
+    # it leaves out only the ask log, and an older tmux-rc still opens the database.
+    db.execute("CREATE TABLE IF NOT EXISTS asks (uid TEXT NOT NULL, server TEXT NOT NULL, "
+               "ask_id TEXT NOT NULL, session TEXT, cwd TEXT, prs TEXT, asked REAL NOT NULL, "
+               "ended REAL, here INTEGER NOT NULL DEFAULT 0, option TEXT)")
+    db.execute("CREATE INDEX IF NOT EXISTS asks_by_time ON asks(asked)")
+    db.execute("CREATE INDEX IF NOT EXISTS asks_open ON asks(uid) WHERE ended IS NULL")
+
+
 MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots,
               _add_checkpoints, _add_plan_usage, _index_plan_usage, _index_plan_usage_resets,
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
@@ -561,6 +573,52 @@ class History:
             db.executemany("DELETE FROM pane_snoozes WHERE uid=?", [(u,) for u in rows])
             db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
                            [(u, *row) for u, row in rows.items() if row])
+
+    def open_asks(self, server: str, alive_server, alive: set[str]
+                  ) -> tuple[dict[str, tuple[str, float]], list[dict]]:
+        """The open asks the last run left: ({uid: (ask_id, asked)} of this server's panes in
+        `alive`, [{uid, asked, at}] of those whose pane or server (not `alive_server`) is
+        gone), `at` when pane history last saw the pane, else when it was asked: as near to
+        when it went as is known. Only reads, so a database too busy or full to write still
+        answers."""
+        seen = ("SELECT max(:asked, coalesce(max(i.last_seen), :asked)) FROM snapshot_intervals i "
+                "JOIN inventory_payloads p ON p.id=i.payload_id WHERE i.last_seen >= :asked "
+                "AND instr(p.panes, '\"' || :uid || '\"')")
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='asks'").fetchone():
+                return {}, []  # never created: nothing was left
+            rows = db.execute("SELECT uid, server, ask_id, asked FROM asks "
+                              "WHERE ended IS NULL").fetchall()
+            gone = [{"uid": u, "asked": t,
+                     "at": db.execute(seen, {"uid": u, "asked": t}).fetchone()[0]}
+                    for u, srv, _, t in rows
+                    if (srv == server and u not in alive)
+                    or (srv != server and not alive_server(srv))]
+        return {u: (a, t) for u, srv, a, t in rows if srv == server and u in alive}, gone
+
+    def record_asks(self, events: list[tuple[str, dict]]) -> None:
+        """The watcher's ask-log events, in order and in one transaction: a showing that
+        opened, ended (`at`), or got a reply from tmux-rc (`option`, a menu answer's key).
+        Each names its showing by pane and start."""
+        sql = {"open": "INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked) VALUES "
+                       "(:uid, :server, :ask_id, :session, :cwd, :prs, :asked)",
+               "end": "UPDATE asks SET ended=:at WHERE uid=:uid AND asked=:asked "
+                      "AND ended IS NULL",
+               "reply": "UPDATE asks SET here=1, option=coalesce(option, :option) "
+                        "WHERE uid=:uid AND asked=:asked"}
+        with self.connect() as db:
+            _add_asks(db)
+            for kind, row in events:
+                db.execute(sql[kind], row)
+
+    def asks(self, since: float, until: float) -> list[dict]:
+        """Asks open at any time in this span, oldest first; an open one has no `ended`."""
+        with self.connect() as db:
+            _add_asks(db)
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT * FROM asks WHERE asked <= ? AND coalesce(ended, ?) >= ? "
+                              "ORDER BY asked", (until, until, since)).fetchall()
+        return [{**dict(r), "prs": json.loads(r["prs"] or "[]")} for r in rows]
 
     def record_usage(self, rows: list[tuple]) -> None:
         """(provider, account, window, seconds, t, pct, resets_at) rows. A Codex sample is

@@ -6,6 +6,7 @@ and writes their outcome lines and the two verdicts. docs/design/digest.md says 
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import os
 import re
@@ -219,6 +220,11 @@ def gather(now: float) -> dict:
             return json.load(reply)
 
     panes, accounts = api("state")["panes"], api("usage")["accounts"]
+    try:  # without the ask log the rest still stands; a day and an hour, cut to `now` in lay
+        asks = [{k: a[k] for k in ("asked", "ended", "here")}  # no pane details in facts.json
+                for a in api("history/asks?window=25h")["asks"]]
+    except (OSError, ValueError, http.client.HTTPException):  # refused, slow, cut short
+        asks = []
     names = {p["dir"]: p["name"] for p in api("accounts")["profiles"]}  # as the Usage tab says
     cwds = [p["cwd"] for p in panes if p.get("cwd")]
     trees = worktrees(cwds)
@@ -253,7 +259,8 @@ def gather(now: float) -> dict:
                    "pace": (now * 1000 - w["start"]) / (w["resets_at"] - w["start"]) * 100}
                   for a in accounts for w in a["windows"]
                   if w["window"] == "7d" and w.get("start")],
-        "cleanup": prunable(trees, changes, cwds, now)}
+        "cleanup": prunable(trees, changes, cwds, now),
+        "asks": asks}
 
 
 def sentences(text: object, repos: set[str], leaky: bool = False) -> list[str]:
@@ -276,6 +283,12 @@ def lay(reg: dict, facts: dict) -> dict:
                 "rounds": statistics.median([c["rounds"] for c in landed] or [0])}
 
     total = week(effort) or 1
+    # How long asks waited on the user in the last day, open ones too (docs/design/ask-log.md).
+    waits = [(w, a["here"]) for a in facts.get("asks", ())
+             if (w := min(a["ended"] or now, now) - max(a["asked"], now - DAY)) > 0]
+    waited = waits and {"n": len(waits), "total": sum(w for w, _ in waits),
+                        "typical": statistics.median(w for w, _ in waits),
+                        "here": sum(h for _, h in waits)}
     # The week's work, and whatever still waits on the user however long it has sat.
     live = {c["key"]: c for c in facts["changes"] if c["at"] >= now - 7 * DAY or c["need"]}
 
@@ -350,7 +363,7 @@ def lay(reg: dict, facts: dict) -> dict:
     return {"now": now, "themes": themes, "drawn": drawn, "actions": actions,
             "coordination": week([""]), "cuts": cuts,
             "landed": sum(c["moved"] for c in landed(0, 7)), "weeks": weeks,
-            "usage": facts["usage"], "cleanup": facts["cleanup"],
+            "usage": facts["usage"], "cleanup": facts["cleanup"], "waited": waited,
             "pace": ("Running hot" if any(u["projected"] >= 100 for u in facts["usage"])
                      else "On pace"),
             # What has no theme yet: changes, and worktrees with real effort and no change.
@@ -438,6 +451,18 @@ def key(last: str) -> str:
         "main", "held", "open", "stuck")) + last + "</div>"
 
 
+def span(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes}m"
+
+
+def waited(w: dict | list) -> str:
+    if not w:
+        return ""
+    return (f'<p class="pick">Agents waited on you {span(w["total"])} over {w["n"]} asks in '
+            f'the last day, {span(w["typical"])} typical; {w["here"]} answered from tmux-rc.</p>')
+
+
 def daily(d: dict) -> str:
     """Direction A of the design: the picture first, one dot per change by theme and stage."""
     columns = {"In progress": ("open", "ready", "stuck"), "Your machine": ("held",),
@@ -463,7 +488,8 @@ def daily(d: dict) -> str:
                   '<p class="pick" aria-live="polite">'
                   "Bright dots moved yesterday. Tap one to see what it is.</p>"
                   + key('<span><i class="d ready need"></i>&nbsp;needs you</span>'))
-            + panel("Needs you", "".join(acts) or '<p class="pick">Nothing is waiting on you.</p>')
+            + panel("Needs you", ("".join(acts) or '<p class="pick">Nothing is waiting on you.</p>')
+                    + waited(d["waited"]))
             + (bars and panel("Plan usage", f'<div class="pace"><b>{d["pace"]}</b>'
                               f'<div class="bars">{bars}</div></div>'))
             + (spare and f"<details><summary>{len(d['cleanup'])} worktrees are safe to remove"

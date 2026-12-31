@@ -1,5 +1,6 @@
 """History must distinguish no panes from no evidence."""
 import json
+from contextlib import contextmanager
 
 import pytest
 
@@ -101,6 +102,8 @@ def test_endpoint_validates_range(tmp_path, monkeypatch):
     client = TestClient(app)
     assert client.get("/api/history?window=bogus").status_code == 400
     assert client.get("/api/history?window=all").json()["samples"][0]["n"] is None
+    assert client.get("/api/history/asks?window=all").status_code == 400
+    assert client.get("/api/history/asks").json() == {"asks": []}
 
 
 def test_endpoint_pages_back_with_before(tmp_path, monkeypatch):
@@ -574,6 +577,7 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
     h = History(path)
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 13
+    assert h.asks(0, 700) == []  # the ask log does not wait for the deferred rebuild
     h.record([pane(activity="idle")], "s", 700)
     assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
@@ -620,6 +624,37 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
     h = History(path)
     assert fk_after == [1]
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_a_disk_too_full_for_the_ask_log_leaves_out_only_it(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "h.db"
+    with sqlite3.connect(path) as db:  # fully upgraded, from before the ask log
+        for step in MIGRATIONS:
+            step(db)
+        db.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute("VACUUM")  # not a page to spare
+    pages = db.execute("PRAGMA page_count").fetchone()[0]
+    db.close()
+    real_connect = History.connect
+
+    @contextmanager
+    def full(self, **how):
+        with real_connect(self, **how) as db:
+            db.execute(f"PRAGMA max_page_count={pages}")
+            yield db
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(History, "connect", full)
+        h = History(path)
+        with pytest.raises(sqlite3.OperationalError):
+            h.asks(0, 1)
+        h.record([pane(activity="idle")], "s", 600)
+        assert h.open_asks("s", lambda _s: True, set()) == ({}, [])  # nothing was left
+    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
+    assert h.asks(0, 1) == []  # space came back: so does the log
 
 
 def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
