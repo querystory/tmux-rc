@@ -87,7 +87,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
     assert.equal(await page.locator(".prs-view .pr-body").count(), 0); // the press picked it, opened nothing
     await line(413).locator(".pr-name").click();
-    await line(412).locator("a.pr-disc").click(); // in select mode the disc is a tick
+    await line(412).locator("a.pr-disc").click({ modifiers: ["Control"] }); // in select mode the disc is a tick, even to a Ctrl-click
     await line(398).locator(".pr-name").click(); // not Ready: dimmed, and not picked
     assert.deepEqual([await bar.locator("span").textContent(), await bar.locator("[data-pick=merge]").textContent(), await page.locator(".pr-picked").count()], ["3 selected", "Merge 3", 3]);
     await bar.locator("[data-pick=merge]").click();
@@ -111,6 +111,10 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.ok(await line(414).locator(".pr-tick").isHidden());
+    for (const press of [{ button: 1 }, { metaKey: true }]) { // a middle or Cmd-press held on a link is no long press
+      await line(413).locator(".pr-ref").dispatchEvent("pointerdown", press); await page.waitForTimeout(600);
+      assert.ok(await bar.isHidden());
+    }
     await line(414).locator("[data-pr-open]").click();
     assert.ok(await line(414).locator(".pr-chips span").first().evaluate((s) => s.scrollWidth <= s.clientWidth)); // opened, a long login wraps whole
     await line(414).hover();
@@ -121,6 +125,16 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.ok(await line(412).locator(".pr-tick").isVisible()); // every Ready line's tick, hovered or not
     await line(412).locator(".pr-name").click();
     assert.equal(await bar.locator("[data-pick=merge]").textContent(), "Merge 2");
+    // A Cmd- or Ctrl-click on its link picks nothing, even in select mode.
+    await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest(".pr-ref")) { window.tabbed = (window.tabbed || 0) + !e.defaultPrevented; e.preventDefault(); } }));
+    for (const modifiers of [["Meta"], ["Control"]]) await line(413).locator(".pr-ref").click({ modifiers });
+    assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.evaluate(() => window.tabbed)], ["Merge 2", 2]);
+    const ref = await line(413).locator(".pr-ref").boundingBox(); // a long press there picks it once, even let go with Ctrl down
+    await page.mouse.move(ref.x + 4, ref.y + 4); await page.mouse.down(); await page.waitForTimeout(600);
+    await page.keyboard.down("Control"); await page.mouse.up(); await page.keyboard.up("Control");
+    assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.evaluate(() => window.tabbed)], ["Merge 3", 2]);
+    await line(413).locator(".pr-ref").click(); // a plain click on it picks, opening nothing
+    assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.evaluate(() => window.tabbed)], ["Merge 2", 2]);
     await bar.locator("[data-pick=cancel]").click();
     await line(413).locator(".pr-name").click({ modifiers: ["Shift"] }); // a shift-click starts it too
     assert.deepEqual([await bar.locator("span").textContent(), await line(413).locator(".pr-body").count()], ["1 selected", 0]);

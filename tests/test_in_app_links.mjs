@@ -6,6 +6,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { cut, read } from "./helpers/web.mjs";
 import { formatHash, PAGES } from "../web/m/url-state.js";
+import { plainClick } from "../web/m/pane-model.js";
 
 const app = read("m/app.js"), side = read("m/sidebar.js");
 const block = cut(app, "const hashFor = ", "function navigate(") + cut(app, "function makeRow(", "function updateRow(")
@@ -24,7 +25,7 @@ class Element {
 function harness({ filter = [], q = "" } = {}) {
   const navigated = [], made = [];
   const ctx = { sort: () => "updated", outside: () => false, asks: () => false, active: () => null, logos: {}, html() {}, badge: () => "" };
-  const sandbox = { formatHash, PAGES, filter, scope: { tools: [] }, accounts: { key: () => [] }, $: () => ({ value: q, classList: { contains: () => false } }), navigate: (id) => navigated.push(id),
+  const sandbox = { formatHash, PAGES, plainClick, filter, scope: { tools: [] }, accounts: { key: () => [] }, $: () => ({ value: q, classList: { contains: () => false } }), navigate: (id) => navigated.push(id),
     licon: () => "", document: { createElement: (tag) => new Element(tag) }, ctx, addAnswers() {}, root: {}, banners: {}, groups: () => [{ panes: [{ pane_id: "%7" }] }],
     reconcile: (root, items, key, make, update) => items.forEach((p) => { const node = make(); update(node, p); made.push(node); }),
     markEnding() {}, place() {}, subagentCount: () => 0, sessionOf: () => "", paneName: () => "", isRunning: () => false, markWorking() {} };
@@ -62,8 +63,8 @@ test("the phone row, the sidebar row and card, and the rail icon are anchors to 
 
 test("a notice's Open with an href is a link: a plain click runs it, a modified one opens a tab", () => {
   const box = new Element("p"), ran = [];
-  const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text() {}, clearTimeout() {}, setTimeout() {}, shared: null, noticeTimer: 0, document: { createElement: (tag) => new Element(tag) } };
-  vm.runInNewContext(`${cut(app, "const plainClick = ", "// A pane's row")}${cut(app, "function notice(", "const accounts = ")}; this.notice = notice;`, sandbox);
+  const sandbox = { plainClick, $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text() {}, clearTimeout() {}, setTimeout() {}, shared: null, noticeTimer: 0, document: { createElement: (tag) => new Element(tag) } };
+  vm.runInNewContext(`${cut(app, "const inApp = ", "// A pane's row")}${cut(app, "function notice(", "const accounts = ")}; this.notice = notice;`, sandbox);
   sandbox.notice("Updated: a page", 0, ["Open", () => ran.push("open"), "/scratch/a-page/"]);
   const a = box.lastChild;
   assert.equal(a.tagName, "a");

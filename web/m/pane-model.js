@@ -38,6 +38,8 @@ export const pageMoved = ({ asked, birth, ask }, pane, listed) => !pane ? listed
 
 // A path under a home directory, as ~/…
 export const home = (d) => d.replace(/^\/home\/[^/]+/, "~");
+// A click with no other button or modifier key: a middle or modified one on a link is the browser's to open (new tab, new window).
+export const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
 // Markup-escaped text, for every module that builds HTML from strings.
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 // An idle pane older than this is parked, so it drops out of "Recent".
