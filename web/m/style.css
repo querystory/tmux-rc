@@ -383,7 +383,7 @@ dialog::backdrop { background: #0008; opacity: var(--drag, 1); } /* fades as the
 #found > div svg { flex: none; color: var(--muted); }
 #found > .pr-entry { padding: 0 16px; }
 #found > .pr-entry + .pr-entry { border-top: 1px solid var(--line); }
-.drawer-recent .pane-icon { width: 28px; height: 28px; }
+:is(.drawer-recent, #found > div) .pane-icon { width: 28px; height: 28px; }
 .drawer-recent .pane-icon .model-badge { width: 12px; height: 12px; }
 .drawer-recent svg { flex: none; width: 28px; color: var(--muted); }
 .sheet-handle { width: 32px; height: 4px; background: var(--line); border-radius: 2px; margin: 0 auto 12px; }

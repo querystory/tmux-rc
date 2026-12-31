@@ -76,15 +76,16 @@ tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1] 
 before = tag()
 whose = server.scratch.resolve
 server.scratch.resolve = lambda listed, *who: (
-    whose(listed, *who), [i.update(who="Juniper") for i in listed])[0]
+    whose(listed, *who), [i.update(who="Juniper", state="stopped") for i in listed])[0]
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
           and 'data-name="viewed"' in c.get("/scratch/?archived").text))
-# the app's search still finds it, at the archive's link, by its maker, and waits for no drawing
+# the app's search still finds it, at the archive's link, by its maker, says none that stopped is in
+# progress, and waits for no drawing
 drawing, server._redraw = server._redraw, None
-print(int({"viewed": ".archive/viewed/", "sub": "sub/"}.items() <= {
+print(int({"viewed": ".archive/viewed/", "sub": "sub/", "wip": "wip/"}.items() <= {
     p["href"].split("/")[-2]: p["href"] for p in c.get("/api/scratch").json()
-    if "Juniper" in p["words"]}.items()))
+    if "Juniper" in p["words"] and not p["pending"]}.items()))
 server.scratch.resolve = whose
 # and finds the rest when the archive is no folder
 shelf = root / ".archive"

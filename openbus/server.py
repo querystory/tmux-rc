@@ -3536,8 +3536,9 @@ if _scratch_dir:
 
     @app.get("/api/scratch")
     def scratch_pages() -> list[dict]:
-        """Every page, the archived ones last, for the app's search. Who made each is as the
-        gallery was last drawn: finding that takes seconds, which no search waits for."""
+        """Every page, the archived ones last, for the app's search. Who made each,
+        and whether it stopped, is as the gallery was last drawn: finding that takes seconds,
+        which no search waits for."""
         makers = _gallery.get("makers", ({}, {}))
         return [p for listed, made, under in zip(
                     (_scratch_listing(), _shelf()), makers, ("", f"{scratch_markdown.ARCHIVE}/"),
@@ -3570,7 +3571,7 @@ if _scratch_dir:
                 seen = str(hash(page))
                 drawn = (f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)), seen)
                 _gallery.update(key=key, panes={i["pane"] for i in listed}, drawn=drawn,
-                                makers=[{i["name"]: {k: i[k] for k in ("who", "where")}
+                                makers=[{i["name"]: {k: i[k] for k in ("who", "where", "state")}
                                          for i in of} for of in (listed, shelf)])
                 scratch.save(_saved, {_scratch_dir: {"drawn": drawn, "uid": tmux.server_uid()}})
         except Exception:  # served all the same: the next check draws it
