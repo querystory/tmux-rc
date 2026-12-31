@@ -2,10 +2,11 @@
 
 [Website & documentation](https://querystory.github.io/tmux-rc/)
 
-Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
-Code, Gemini CLI, OpenCode, omp, Freehand, Copilot CLI and Qwen Code, or any other program that prints text — from your
-phone. A small local service reads a `tmux` pane, figures out what's happening, and
-shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
+Steer your coding agents, don't scroll them. tmux-rc reads every agent in your tmux —
+Codex, Claude Code, Gemini CLI, OpenCode, omp, Freehand, Copilot CLI, Qwen Code, or any
+other program that prints text — and turns each question into a card you answer with a
+tap, from your phone or desk. A small local service reads a `tmux` pane, figures out
+what's happening, and shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
 a question, tappable answers, and a snapshot timeline. [Which agents, and how
 well](docs/agents.md).
 

@@ -3,8 +3,8 @@ title: tmux-rc
 toc: false
 ---
 
-Manage your coding agents remotely, from desktop or phone. Use text and voice chat
-or direct dashboard controls with your existing tmux sessions.
+Steer your coding agents, don't scroll them. tmux-rc reads every agent in your tmux and
+turns each question into a card you answer with a tap, from your phone or desk.
 
 [Get started](getting-started.md) · [Documentation](documentation.md) ·
 [Source](https://github.com/querystory/tmux-rc)
