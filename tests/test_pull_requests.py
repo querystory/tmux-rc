@@ -14,7 +14,19 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
+from openbus import (
+    accounts,
+    agent_history,
+    explain,
+    pr_export,
+    pr_git,
+    pr_lines,
+    pull_requests,
+    report,
+    server,
+    stale,
+    tmux,
+)
 from openbus.pull_requests import Board, facts, place, status
 from tests import helpers
 
@@ -721,3 +733,61 @@ def test_activity_goes_to_the_repository_its_link_names(world):
     assert [r["who"] for r in got[other, 1]["reviews"]] == ["ana"]
     assert got[REPO, 1]["reviews"] == []
     assert pr_export._read(world.folder, {(REPO, 1)})[0][REPO, 1]["reviews"] == []  # untracked
+
+
+def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monkeypatch, tmp_path):
+    """Explain (explain.py): the whole diff by file, code before docs before tests; a lock file,
+    a binary file and a long test file's tail cut, and said so. Kept until what it reads changes."""
+    monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
+    stale._judged.cache_clear()
+    monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
+    world.prs[0]["pr_body"] = "Beds water themselves."
+    world.write()
+    world.branch("bed-1", {"beds/plan.py": "a\nb\nc\nwater\n", "docs/beds.md": "How.\n",
+                           "art/logo.ico": "\0ico\0",
+                           "tests/test_plan.py": "t\n" * 500, "poetry.lock": "pinned\n"})
+    world.pane(1, 2)
+    world.look()
+    asked, answers = [], [{"what": "Beds water themselves.", "how": "`water` runs daily.",
+                           "risks": 3}]
+    def ask(_s, text, **how):
+        asked.append((text, how["kind"]))
+        if isinstance(answers[0], Exception):
+            raise answers[0]
+        return answers[0]
+    monkeypatch.setattr(report.llm, "ask", ask)
+    def get(n=1, at=None):
+        at = at or (world.board.found(REPO, n) or {"at": ""})["at"]
+        return world.client.post("/api/prs/explain", params={"repo": REPO, "number": n, "at": at})
+    got = get().json()
+    assert got == {"at": world.board.found(REPO, 1)["at"], "what": "Beds water themselves.",
+                   "how": ["`water` runs daily."], "risks": [],
+                   "trimmed": ["art/logo.ico", "tests/test_plan.py", "poetry.lock"]}
+    text, kind = asked[0]
+    assert kind == "explain" and "Beds water themselves." in text and "+water" in text
+    order = [text.index(f"FILE {p}") for p in ("beds/plan.py", "docs/beds.md",
+                                                "tests/test_plan.py", "poetry.lock")]
+    assert order == sorted(order) and "poetry.lock (+1 -0): not shown" in text
+    assert f"... {500 + 6 - explain.FIXTURE} more lines" in text
+    assert get().json() == got and len(asked) == 1  # a second tap is free
+    explain.build({**world.board.found(REPO, 1), "body": "Edited."})
+    assert len(asked) == 2  # what it reads changed
+    assert get(at="old...older").status_code == 409  # the page shows an older diff range
+    monkeypatch.setenv("TMUXRC_NO_LLM", "1")
+    assert get(2).status_code == 503
+    monkeypatch.delenv("TMUXRC_NO_LLM")
+    answers[0] = ValueError("the model's key has expired")
+    assert "key has expired" in get(2).json()["detail"]  # the model's own reason
+    for answers[0] in ({"how": []}, {"what": "Beds water.", "how": []}, {"what": " ", "how": "x"},
+                       {"what": "Beds water.", "how": 5}, {"what": "Beds water.", "how": [None]},
+                       {"what": {"a": 1}, "how": "x"}):  # nothing to show: not kept either
+        assert get(2).status_code == 502
+    answers[0] = {"what": "Beds water.", "how": "x"}
+    assert get(2).status_code == 200 and get(99).status_code == 404
+    swap = "diff --git a/run b/run\ndeleted file mode 120000\n@@ -1 +0,0 @@\n-go\n"
+    monkeypatch.setattr(explain, "git", lambda *_a: swap + swap.replace("deleted", "new"))
+    text, trimmed = explain.evidence({"clone": "", "at": "", "files": [["run", 1, 1]],
+                                      "title": "Run", "body": "x" * (explain.ABOUT + 1)})
+    assert text.count("diff --git") == 2 and trimmed == ["the description"]  # a type change
+    stale._judged.cache_clear()

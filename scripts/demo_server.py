@@ -246,9 +246,13 @@ def install() -> None:
     server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     server.report.build = lambda _s, _files, worked: (  # no transcript, index or GitHub is read
         demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    if hasattr(server, "explain"):  # no model is asked, so none needs setting up
+        server.explain.build = lambda _f: demo.EXPLAIN
+        os.environ.pop("TMUXRC_NO_LLM", None)
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),
+            found=lambda repo, n: {"local": True, "repo": repo, "number": n, "at": "demo"},
             clones=SimpleNamespace(shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
         words = server.pull_requests.STATES, server.pr_export.IMPACT
         server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(*words, of)
@@ -286,10 +290,11 @@ def install() -> None:
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
         # Scratch's Archive and Delete, and a PR's hold, really run: on the demo's own temp copies.
-        # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
+        # Models, source, an entry's facts and Explain only read (all stubbed above), so a POST
+        # asks them.
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
-                "/api/scratch", "/api/prs/hold", "/api/launchers/models",
+                "/api/scratch", "/api/prs/hold", "/api/launchers/models", "/api/prs/explain",
                 "/api/side-by-side/source") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):

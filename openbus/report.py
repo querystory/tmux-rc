@@ -65,20 +65,24 @@ def _refs(text: str, home: str) -> list[tuple[str, int]]:
     return [r for w in text.split() if (r := _ref(w.strip("()[]<>.,:;*`\"'"), home))]
 
 
-def _ask(sid: str, prompt: str, text: str, *needs: str) -> dict | None:
+def _ask(sid: str, prompt: str, text: str, *needs: str, kind: str = "report",
+         tap: bool = False, shape=lambda out: out) -> dict | None:
     """The model's answer about `sid`, kept with the stale verdicts until the prompt or what
     it reads changes; None when the call fails or lacks one of `needs`, which the next look
-    asks again."""
+    asks again. `tap`: a call a person asked for, apart from the panes' (llm.ask), whose
+    failure raises its ValueError. `shape`: the answer as kept, None for one unusable."""
     system = _load_prompt(prompt)
     key = hashlib.sha256(f"{system}\0{text}".encode()).hexdigest()
-    out = stale.recall(sid, key)
-    if out is None:
-        out = llm.classify_text(system, text, kind="report")
-        if isinstance(out, list) and len(out) == 1:
-            out = out[0]  # the one object asked for, in a list: seen about once in ninety
-        if not isinstance(out, dict) or any(out.get(k) in (None, "") for k in needs):
-            return None
-        stale.remember(sid, key, out)
+    if (out := stale.recall(sid, key)) is not None and (out := shape(out)) is not None:
+        return out  # kept by an older build too: shaped again, a miss if that fails
+    out = (llm.ask(system, text, kind=kind) if tap
+           else llm.classify_text(system, text, kind=kind))
+    if isinstance(out, list) and len(out) == 1:
+        out = out[0]  # the one object asked for, in a list: seen about once in ninety
+    if (not isinstance(out, dict) or any(out.get(k) in (None, "") for k in needs)
+            or (out := shape(out)) is None):
+        return None
+    stale.remember(sid, key, out)
     return out
 
 

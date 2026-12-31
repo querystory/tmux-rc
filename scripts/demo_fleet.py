@@ -755,6 +755,17 @@ def side_by_side_facts(n: int) -> dict:
     return {"commits": int(n == 0), "elsewhere": 0, "uncommitted": int(n == 1), "pushable": True,
             "submodules": False}
 
+# What a PR's Explain answers (openbus/explain.py), whichever PR it is asked of.
+EXPLAIN = {
+    "what": "A refund the payment provider drops is tried again a few minutes later, so a "
+            "customer no longer waits on support to get their money back.",
+    "how": ["`refund` now takes a queue and puts a dropped refund back on it.",
+            "Each retry waits twice as long as the last, up to three tries.",
+            "An idempotency key on each call stops the provider paying out twice.",
+            "Tests cover a provider that is down, then up again."],
+    "risks": ["A refund that fails three times only raises: nothing tells support."],
+    "trimmed": ["poetry.lock"], "at": "demo"}
+
 
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR
 # replaced by another among its work; every other pane's is a Codex benchmark with no PR.
