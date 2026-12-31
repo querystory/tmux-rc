@@ -256,9 +256,13 @@ def install() -> None:
         server.history_graph.sessions = demo.history_sessions
         server.history_graph.agent_history = SimpleNamespace(reconcile=lambda _home=None: None)
         server.history_graph.accounts = SimpleNamespace(codex_homes=list)
+    if hasattr(server, "explain"):  # no model is asked, so none needs setting up
+        server.explain.build = lambda _f: demo.EXPLAIN
+        os.environ.pop("TMUXRC_NO_LLM", None)
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),
+            found=lambda repo, n: {"local": True, "repo": repo, "number": n, "at": "demo"},
             clones=SimpleNamespace(shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
         from openbus.pr_export import IMPACT
         words = server.pull_requests.STATES, IMPACT
@@ -303,10 +307,11 @@ def install() -> None:
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
         # Scratch's Archive and Delete, and a PR's hold, really run: on the demo's own temp copies.
-        # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
+        # Models, source, an entry's facts and Explain only read (all stubbed above), so a POST
+        # asks them.
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
-                "/api/scratch", "/api/prs/hold", "/api/launchers/models",
+                "/api/scratch", "/api/prs/hold", "/api/launchers/models", "/api/prs/explain",
                 "/api/side-by-side/source", "/api/parse-paste") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):

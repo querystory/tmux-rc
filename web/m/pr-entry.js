@@ -94,8 +94,23 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint() }) {
-  const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
+// Its explanation in the model's words (POST /api/prs/explain): `t` is what is known of it, `at`
+// the diff range (base...head) shown now. Asked for on a tap; one written for an older range stays until asked again.
+// Its button and its box: the button joins the entry's moves, the box goes under them.
+const said = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+const bullets = (items) => `<ul>${items.map((i) => `<li>${said(i)}</li>`).join("")}</ul>`;
+const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
+export function explainHtml(t, at, licon) {
+  const { got } = t, old = got && got.at !== at, cut = got?.trimmed || [];
+  const word = got || t.error ? "Explain again" : "Explain"; // one more move in the row: its word only where the row has room
+  const button = !got || old || t.error ? `<button type="button" data-explain aria-label="${word}" title="${word}"${t.asking ? " disabled" : ""}>${licon("sparkles", 16)}<span class="pr-wide"> ${word}</span></button>` : "";
+  const now = t.asking ? '<p class="muted">Reading this pull request...</p>' : t.error ? `<p class="muted">Can't tell: ${esc(t.error)}</p>` : "";
+  return [button, now || got ? `<div class="stale-over">${now}${got ? `${cell("What changes", said(got.what))}${cell("How it works", bullets(got.how))}${got.risks.length ? cell("Look twice at", bullets(got.risks)) : ""}
+    ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written before its latest changes.</p>' : ""}` : ""}</div>` : ""];
+}
+
+export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint(), licon = () => "", slow, refresh = () => {} }) {
+  const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map(), told = new Map();
   let words = {}, asking = null;
 
   const diffKey = (p, path) => `${p.url} ${p.at} ${path}`;
@@ -105,7 +120,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const rest = p.changed.slice(FILES), left = p.files - p.changed.length;
     return `<p class="muted">${esc(footprint(p))}${link}</p>${p.changed.slice(0, FILES).map(row).join("")}${rest.length ? `<details class="pr-rest" data-k="/rest"><summary>${rest.length} more files</summary>${rest.map(row).join("")}</details>` : ""}${left && p.changed.length ? `<p class="muted">${left} more, not listed here</p>` : ""}`;
   }
-  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves under what is outstanding once opened (`acts`, which then replace `from`).
+  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), its moves under what is outstanding once opened (`acts`, which then replace `from`), and Explain's box under them (`said`).
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size), more = p.state || p.files; // with neither, nothing to open: its title is GitHub's link
@@ -115,7 +130,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (!isOpen || !more) return row;
     const link = `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || own.said ? `<div class="pr-acts">${own.acts || ""}${own.said || ""}</div>` : ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
       <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not known · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
@@ -127,16 +142,30 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    html(node, draw(p, open.has(node._fold), own));
+    const isOpen = open.has(node._fold), [ask, box] = p.head && p.files ? explainHtml(told.get(p.url) || {}, p.at, licon) : [];
+    // Explain joins the opened line's moves (the PR view's, even with none), or else the line holding its counts and age.
+    const go = !isOpen || !ask ? {} : own.acts || own.from === undefined && own.acts !== undefined ? { acts: own.acts + ask } : { from: (own.from || "") + ask };
+    html(node, draw(p, isOpen, { ...own, ...go, said: box }));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
   }
+  async function explain(node) { // every copy of the PR shown shares the one ask, and is redrawn with it
+    const p = node._pr, copies = () => { for (const n of document.querySelectorAll(".pr-entry")) if (n._pr?.url === p.url) n._paint(); repaint(); };
+    if (told.get(p.url)?.asking) return;
+    const t = { got: told.get(p.url)?.got, asking: true };
+    told.set(p.url, t); copies();
+    try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at })}`, { method: "POST" }, slow); }
+    catch (err) { t.error = err.detail || err.message; if (err.status === 409) { forget(); refresh(); } } // changed: every view reads it afresh
+    t.asking = false; live(copies);
+  }
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
     if (node) { open.delete(node._fold) || open.add(node._fold); node._paint(); }
+    const asked = e.target.closest("[data-explain]")?.closest(".pr-entry");
+    if (asked) explain(asked);
   });
   document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
     const node = target.closest?.(".pr-entry"), p = node?._pr;

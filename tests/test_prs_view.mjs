@@ -42,6 +42,32 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
   } finally { await demo.close(); }
 });
 
+test("Explain in an opened PR asks once and shows what it changes", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    // Explain is one more move in the opened line's row: the line is as tall with it as without it.
+    const tall = (line) => line.evaluate((el) => el.getBoundingClientRect().height);
+    // In a pane it joins Merge on the line of counts and age, or stands there alone on a question's.
+    for (const [size, hash, at] of [[browser.WIDE, "#view=prs", ".prs-view article"], [browser.PHONE, "#view=prs", ".prs-view article"], [browser.PHONE, "#pane=%2548", "#ask-link article"], [browser.PHONE, "#pane=%2548", "#pr-links article"]]) {
+      const page = await demo.open(size, "light", hash), line = page.locator(at, { hasText: "#413" });
+      await line.locator("[data-pr-open]").dispatchEvent("click"); // in a pane, under the composer: no tap through it
+      const was = await tall(line);
+      await line.locator("[data-explain]").evaluate((el) => el.remove());
+      assert.equal(await tall(line), was, `${size.width}px ${at}`);
+      await page.close();
+    }
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#413" });
+    let asks = 0;
+    page.on("request", (r) => { asks += r.url().includes("/api/prs/explain") && r.method() === "POST"; });
+    await line.locator("[data-pr-open]").click();
+    await line.getByRole("button", { name: "Explain" }).click();
+    await line.getByText("How it works").waitFor();
+    assert.match(await line.textContent(), /tried again a few minutes later.*Look twice at.*not at all: poetry\.lock/s);
+    assert.equal(await line.getByRole("button", { name: "Explain" }).count(), 0);
+    assert.equal(asks, 1);
+  } finally { await demo.close(); }
+});
+
 test("a long press selects Ready lines, and Merge sends each to its own session after a confirm by session", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {

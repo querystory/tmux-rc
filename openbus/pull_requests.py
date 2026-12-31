@@ -279,9 +279,13 @@ class Board:
             with suppress(CancelledError):
                 self._looking.result()
 
+    def found(self, repo: str, number: int) -> dict | None:
+        """A PR kept here, with what its clone says of it (facts)."""
+        return self._found.get((repo.lower(), number))
+
     def diff(self, repo: str, number: int, at: str, path: str) -> dict | None:
         """A file's changed lines (patch): only of a PR kept here, and a file it changes."""
-        return patch(self._found.get((repo.lower(), number)), at, path)
+        return patch(self.found(repo, number), at, path)
 
     def _index(self) -> None:
         """Which session opened each PR, and which are open in a pane."""

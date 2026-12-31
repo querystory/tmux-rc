@@ -36,6 +36,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/usage/sessions` | Which sessions a Claude or Codex account's plan usage came from: `provider` (`claude` or `codex`), `dir` (one of the account's `dirs`), `since` and `until` in epoch ms ([design](design/plan-usage.md#which-sessions)) |
 | `GET /api/prs` | The pull requests that come from the panes ([design](design/pull-requests.md)); `of`, a link, repeated, for only those |
 | `GET /api/prs/diff` | The changed lines of one file of one, out of local git |
+| `POST /api/prs/explain` | What one does and how, in the model's words, from its title, description and diff; `at`, the diff range the page shows |
 | `GET /api/prs/shot` | One of CI's screenshots of one, out of local git: before, after or the difference |
 | `POST /api/prs/resume` | Resume the closed session one came from, in a new window |
 | `GET /api/recent` | Panes last opened, and scratch pages last opened or changed; `/api/state`'s `scratch_rev` moves when the default five scratch rows do |

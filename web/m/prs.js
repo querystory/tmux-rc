@@ -164,7 +164,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   function own(p) {
     const live = pane(p.pane), tag = live ? "a" : "span", at = live ? ` data-pane="${esc(p.pane)}" aria-label="Open ${esc(paneName(live))}"` : "";
     return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><button type="button" class="pr-disc pr-tick" title="Select" aria-label="Select #${p.number}">${licon("check", 13)}</button>` : "",
-      acts: `<div class="pr-acts">${button(p)}${holds(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
+      acts: `${button(p)}${holds(p)}${live ? `<a class="pr-go"${at}>${disc(live)}<span>${p.listed ? "Listed in " : ""}${esc(paneName(live))}</span></a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}`,
       after: (node) => { press(node); typed(node, p); for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
   }
   const to = (p) => mergeTo(p.repo) || pane(p.pane);
@@ -303,5 +303,5 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   // `want`: the Needs-you item's tap, which lands on that PR's Not yet, its reason box open.
   return { card, render, refresh, ask, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
     merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),
-    below: (p) => anywayButton(p) && `<div class="pr-acts">${anywayButton(p)}</div>` };
+    below: anywayButton };
 }
