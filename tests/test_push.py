@@ -285,17 +285,24 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
                "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
-    sender = object.__new__(push.PushSender)
-    for item in manager.store.subscriptions():
-        sender._deliver(item, payload, "test-key")
-        sender._deliver(item, {**payload, "chat": "card"}, "test-key")
+    devices = manager.store.subscriptions()
+    sender = push.PushSender(Store(*devices))
+    try:  # a quiet button refresh skips Apple's relay: Safari shows no buttons, iOS banners all
+        bodies = (payload, {**payload, "chat": "card"}, {**payload, "silent": True})
+        delivered = [sender._deliver(item, body, "test-key") for item in devices for body in bodies]
+        recorded = [len(sender.delivered(item["endpoint"])) for item in devices]
+    finally:
+        sender.close()
+    assert delivered == [True, True, False, True, True, True, True, True, False]
+    assert recorded == [1, 2, 1]  # each push a tap may come back from, but a chat's
     declarative = {"web_push": 8030, "notification": {
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
     assert sent == [(subscription()["endpoint"], declarative),
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
-        (endpoint, body) for endpoint in ("https://fcm.googleapis.com/fcm/send/x",
-                                          "https://web.push.apple.com/Q2/no-origin")
+        ("https://fcm.googleapis.com/fcm/send/x", body)
+        for body in (payload, {**payload, "chat": "card"}, {**payload, "silent": True})] + [
+        ("https://web.push.apple.com/Q2/no-origin", body)
         for body in (payload, {**payload, "chat": "card"})]
 
 
@@ -1317,6 +1324,41 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
     assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
+
+
+@pytest.mark.parametrize("tapped", ["ls", "pwd"])
+def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
+        rig, sent, _screen, tapped):
+    """The model restates a plain question as its own prompt on one read and leaves the
+    ask out on the next, while a background agent's output keeps the screen moving. The
+    phone shows the same words either way: one push, whose buttons answer only off the
+    screen they were read from."""
+    prompt = "Shall I water\n  the ferns?   "  # quoted off the terminal; the ask is tidied
+    for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
+        question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
+                    **({"ask": " ".join(prompt.split())} if read % 2 else {})}
+        rig.settle(waiting(question, box(command)), turn="t1",
+                   screen=Watcher().frame_fp(box(command)))
+    assert [p["body"] for p in rig.payloads] == [prompt.strip()]
+    _screen[0] = box(tapped)
+    if tapped == "ls":  # the screen its buttons were read off
+        assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
+    else:  # moved on since: a tap types nothing
+        with pytest.raises(ValueError, match="changed"):
+            rig.service.answer(rig.payloads[0]["nonce"], 0)
+        assert sent == []
+
+
+def test_an_approval_restated_as_its_prompt_loses_its_buttons_with_the_restatement(
+        rig, sent):
+    """An approval's restatement is what vouches for it, even one that repeats its
+    prompt: a read without it no longer answers the old notification."""
+    for ask in ("Proceed?", None):
+        rig.settle(waiting(held(ask=ask)))
+        assert rig.payloads[0]["actions"] and rig.payloads[0]["nonce"]  # it had buttons
+    with pytest.raises(ValueError, match="expired"):
+        rig.service.answer(rig.payloads[0]["nonce"], 0)
+    assert sent == []
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):
