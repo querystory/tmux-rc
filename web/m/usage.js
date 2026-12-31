@@ -15,6 +15,8 @@ export function countdown(ms) {
 
 // A clock time with its day, "Thu 8:00 PM", and its date once that weekday comes round again (7 days on).
 export const clock = (t, now) => new Date(t).toLocaleString([], { weekday: 'short', ...(t >= new Date(now).setHours(7 * 24, 0, 0, 0) && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
+// A window said plainly ("5h" as "5-hour", "7d Fable" as "Weekly Fable"): a lone "5h" card at 99% leading the strip read as the week.
+export const windowName = name => name.replace(/^5h\b/, '5-hour').replace(/^1d\b/, 'Daily').replace(/^7d\b/, 'Weekly');
 // What a window's use reads as: 100% only once it is full, so never beside a forecast that it may fill.
 export const percent = pct => pct < 100 ? Math.min(99, Math.round(pct)) : 100;
 // A window's two times, worded apart: when it may fill, a forecast, and when it resets, a fact.
@@ -55,13 +57,15 @@ export function quotaNext(pane, accounts, now = Date.now()) {
 }
 
 // What a window's meter or card says: its level, when it may fill and resets, how old the
-// reading is, and the whole sentence for its tooltip.
+// reading is, the whole sentence for its tooltip, and the meter's role for a screen reader, all naming the window in words.
 function reading(w, a, now) {
   const { fill, reset } = times(w, now);
   const stale = a.as_of ? `as of ${countdown(now - a.as_of)} ago` : ''; // the last read failed: an older reading
-  const title = `${who(a)} ${w.window}: ${percent(w.pct)}% used${fill && `, ${fill}`}${reset && `, ${reset}`}${stale && `, ${stale}`}${creditsOff(a) ? `, ${CREDITS_OFF}` : ''}`
+  const name = windowName(w.window), title = `${who(a)} ${name}: ${percent(w.pct)}% used${fill && `, ${fill}`}${reset && `, ${reset}`}${stale && `, ${stale}`}${creditsOff(a) ? `, ${CREDITS_OFF}` : ''}`
     + (w.projected != null ? `; at this pace ${Math.round(w.projected)}% by the reset` : '');
-  return { used: Math.min(100, w.pct), level: w.limit_at || w.pct >= 100 ? 'full' : Math.min(100, w.projected ?? w.pct) >= 90 ? 'warn' : '', fill, reset, stale, title };
+  const used = Math.min(100, w.pct);
+  const meter = `role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, name].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}"`;
+  return { used, level: w.limit_at || w.pct >= 100 ? 'full' : Math.min(100, w.projected ?? w.pct) >= 90 ? 'warn' : '', fill, reset, stale, title, meter };
 }
 
 // A meter that fills up: the fill is what is used, the faint stretch past it is where the
@@ -69,12 +73,12 @@ function reading(w, a, now) {
 // gone), so a fill past the tick is ahead of it. Wide, the trend says the same over time.
 // Both are coloured by the projection's verdict.
 function cell(w, a, wide, now) {
-  const projected = Math.min(100, w.projected ?? w.pct), { used, level, fill, reset, stale, title } = reading(w, a, now);
+  const projected = Math.min(100, w.projected ?? w.pct), { used, level, fill, reset, stale, title, meter } = reading(w, a, now);
   const note = (fill && `<small class="out">${fill}</small>`) + (reset && `<small>${reset}</small>`) + (stale && `<small>${stale}</small>`) + (creditsOff(a) ? `<small class="out">${CREDITS_OFF}</small>` : '');
   const pace = w.resets_at && Math.min(100, Math.max(0, (now - w.start) / (w.resets_at - w.start) * 100));
   const bar = `<i class="usage-bar"><i style="width:${projected}%" class="ahead"></i><i style="width:${used}%"></i>`
     + (pace ? `<i class="pace" style="left:${pace.toFixed(1)}%"></i>` : '') + '</i>';
-  return `<div class="usage-cell ${level}" title="${esc(title)}">${label(a.provider, a.family ? `${w.window} · ${a.family}` : w.window)}<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w.pct)}%</b><em>used</em>`
+  return `<div class="usage-cell ${level}" title="${esc(title)}">${label(a.provider, a.family ? `${w.window} · ${a.family}` : w.window)}<b ${meter}>${percent(w.pct)}%</b><em>used</em>`
     + `${wide && w.resets_at ? spark(w, now) : bar}<div class="usage-foot"><div>${note}</div>${a.chip || ''}</div></div>`;
 }
 
@@ -113,12 +117,12 @@ export const logo = (provider, named = false) => `<img src="${LOGOS[provider]}" 
 // A chip for an account no profile names (an Antigravity or Gemini CLI login): its tool, its email on hover.
 export const bareChip = a => `<span class="acct-badge" title="${esc(a.name || '')}">${logo(a.provider)}<span>${esc(who(a))}</span></span>`;
 function card(w, a, now) {
-  const { used, level, fill, reset, title } = reading(w, a, now);
+  const { used, level, fill, reset, title, meter } = reading(w, a, now);
   const note = fill ? ` <small class="out">· ${fill}</small>` : reset && ` <small>· ${reset}</small>`;
   const credits = creditsOff(a) ? ` <small class="out">· ${CREDITS_OFF}</small>` : '';
   return `<div class="usage-card ${level}" title="${esc(title)}" style="--p:${used}"><i class="usage-ring"></i>`
-    + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w.pct)}%${note}${credits}</b>`
-    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}${fill && ` · ${reset}`}</span></div>`;
+    + `<b ${meter}>${percent(w.pct)}%${note}${credits}</b>`
+    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(windowName(w.window))}${fill && ` · ${reset}`}</span></div>`;
 }
 export function renderStrip(el, accounts, { now = Date.now() } = {}) {
   drawAll(el, accounts, a => `<div class="usage-card none"><span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(a.error)}</span></div>`, (w, a) => card(w, a, now));
@@ -148,6 +152,6 @@ export function shownUsage(list, mode) {
 }
 // The strip's last card: the quiet meters as "+N", named in its tooltip; a tap opens Plan usage.
 export function moreUsage(quiet) {
-  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${percent(w.pct)}%`));
+  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${windowName(w.window)} ${percent(w.pct)}%`));
   return names.length ? `<button type="button" id="usage-more" title="${esc(`Quiet: ${names.join(', ')}`)}">+${names.length}</button>` : '';
 }
