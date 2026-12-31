@@ -46,9 +46,7 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps group fragments for display and mark the word boundary a relay's words are checked
-against (a pause starts a new word); they never trigger a tool, and overlapping fragments never run
-one. GPT-Live sends no event when
+timestamps group captions for display, and never run tools. GPT-Live sends no event when
 the user talks over its voice, and its docs leave the queued audio to the client, so each
 caption of the user's words tells the phone the user is speaking, and the phone drops the
 voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
@@ -555,7 +553,8 @@ sits in `_handle_tool_call`, the one choke point every Live tool call already pa
 through, so no tool can skip it. find_sessions only reads, so it runs at once. This is the
 control plane's risk-tier idea (agentic-control-plane.md) applied at the smallest scale.
 Voice keeps acting directly, because a tap would end hands-free use and the spoken "Typing
-X into Y" announcement is voice's confirmation. Which window
+X into Y" announcement is voice's confirmation. A send a gate refuses waits for a spoken yes
+([live-routing.md](live-routing.md)), never a card. Which window
 a send belongs in is the model's judgement, from each pane's idle age and the context, not
 an idle cutoff in code: no fixed number fits every gap between working sessions.
 

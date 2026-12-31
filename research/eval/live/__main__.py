@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -121,7 +122,8 @@ def _passed(turns: list[dict]) -> bool:
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
-_CHECKS = {"to", "carries", "omits", "answer", "sent", "unsaid", "whole", "snoozes"}
+_CHECKS = {"to", "carries", "omits", "answer", "sent", "unsaid", "whole", "snoozes",
+           "bracketed"}
 
 
 def _utf8(text: str) -> bool:
@@ -212,6 +214,8 @@ def _invalid(every: list) -> str | None:
                     return f"{where}: {key} needs an entry when the turn must send"
                 if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
+                if key == "bracketed" and not all(re.search(r"\w", w) for w in t[key]):
+                    return f"{where}: each bracketed entry needs a word in it"
                 if key == "to" and set(t[key]) - known:
                     return f"{where}: to names a window the replay fleet lacks"
     return None

@@ -365,7 +365,9 @@ Two layers share it:
   is scored on the panes it sent to, how many sends it made, and, for a question, whether
   the reply answered it (an answer to a fleet question must come from the pane list, with
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
-  request and leaves out the words that picked the window or corrected the assistant. A
+  request and leaves out the words that picked the window or corrected the assistant
+  (`bracketed`: words that must all sit in the first `[...]` reference the relay adds, the
+  the relay then held to `sent` with the word "ref" in its place). A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
   exist. `whole` holds a relay
   to exact wordings, punctuation and case aside. There is no judge model: the scores are
@@ -429,9 +431,13 @@ considered: whom a word is meant for is the model's to read.
 `complaint_about_a_send` and `stop_presses_no_key` come from a Dec 23 session in which
 Live sent its own questions to agents under "From the assistant", relayed words meant for
 itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
-assistant the user talks to and the panes are not it, and a send carries only the user's
-words (in code, at least 80% of a user-labelled relay must be what they said, in order, and
-nothing under another label or in a note goes; the prompt asks for the words whole). Three runs of the whole suite as it stood at
+assistant the user talks to and the panes are not it, and a send carried only the user's
+words (in code at the time, at least 80% of a user-labelled relay had to be what they said,
+in order, and nothing under another label or in a note went). That word-match has since been
+removed, see `a_reference_carries_what_it_points_at`: a relay now carries the user's words
+plus, in brackets, what they point at, and one with brackets waits for the user's spoken yes;
+code still refuses a label other than the user's, an "(assistant's note", and the label with
+nothing after it. Three runs of the whole suite as it stood at
 b5f19a967 (18 cases), main against the change: 43/54 to 50/54. On main, `question_relay`,
 `about_a_pane_to_live` and `not_on_screen_is_offered` failed nearly every run, sending the
 model's own "From the assistant" question or a rewording. The change's misses were

@@ -55,21 +55,40 @@ where a send leaves the daemon:
   so there a request starts at the user's first words or tool call after the model's turn
   ended or was talked over, not at every transcript fragment. A response that called a
   tool does not end the turn: its result starts a continuation of the same request, which
-  keeps that request's one pane;
+  keeps that request's one pane. A refused text stays held from that window by its words,
+  not by its request: the user's next utterance can start a new request, and a "why?"
+  once let the same text through seconds after its refusal. Keys to a window wait while a
+  text refused there is held (exactly as typed), so an Enter cannot submit what is already
+  at its prompt; a key the model marks confirmed in a later request goes, unless its own
+  request had a text refused there that it has not delivered since (a later request's
+  delivery may be a draft, which the old request's Enter must not submit). Speaking alone
+  opens nothing (a protest or a cleared throat once did): the text goes there only from a
+  later request than the refused one, after the user has spoken, that the model marks
+  `confirmed`, so whether the words were a yes is the model's judgement, never a rule on
+  wording. The evidence of words is any transcript fragment since the refusal, because
+  GPT-Live marks no end to an utterance; a confirmed send that beats the user's caption is
+  told to come again rather than to ask again. Once a later request has sent it, the refused
+  request can do nothing more there: its queued copy would act on a yes given to another;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a voice relay carries only the user's words: it goes under "From the user", at least
-  80% of its words must appear in what they said in the same order (their longest common
-  subsequence), and nothing of the model's own rides with them, neither a note nor a
-  label of its own ("From the assistant" once carried the voice's own requests to agents).
-  Words not transcribed yet get a moment to arrive; a label or note of the model's is
-  refused at once. The refusal hands back the end of what the user said, and tells the
-  model that words meant for it are answered, not sent. The check runs before anything
-  is shown or sent. The prompt asks for more than the check can see, the user's words
-  whole and in order with nothing added, since a paraphrase can drop a condition the user
-  stated;
+- a voice relay goes under "From the user (via voice)" (or the bare "From the user", in
+  any case) and under no other "From the ..." label ("From the assistant" once carried the
+  voice's own requests to agents, which take that label as the user's authority); a send
+  under another such label, with an "(assistant's note" in it (how the voice once added
+  requests of its own), or the user's label with nothing after it, is refused at once.
+  Text without a "From the ...:" label (a command, a menu digit) is not read. What follows the
+  label is the model's call: the user's words, plus what they point at in square
+  brackets ("merge those [the snooze and talk-over fixes]"). A word-match against the
+  transcript used to refuse anything else, and in practice it stripped exactly that
+  context: a relay of a bare "those" reached the agent with nothing it pointed at, and
+  the list arrived minutes late, once the user had dictated it as one self-contained
+  sentence. A relay that adds a [...] reference is held like any refused send: the model
+  reads the whole message to the user and asks, and the same text goes when it resends it
+  marked confirmed after their yes, in a later request. The brackets are the model's words beside the
+  user's, and the user decided those wait for their yes; the rule is the bracket pair
+  itself, not a reading of the words, and a relay of their words alone goes at once;
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
@@ -87,13 +106,16 @@ so no slow call stalls the conversation either. Text keeps its card and its supe
 and none of these voice gates.
 
 **Fit with the rule that the model owns meaning.** This is the reason (a) is safe to ship
-first. Every check is plumbing or an evidence gate: counting targets per request,
-matching a label's words against a transcript. None judges what the user meant, and whether the user's words keep their meaning stays the model's call. The
+first. Every check is plumbing or an evidence gate: counting targets per request, reading
+a relay's label. None judges what the user meant, and whether the user's words keep their
+meaning stays the model's call. The
 two that are about meaning (what a bare yes answers, when to relay a question) go in the
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
 
-**Latency:** none added. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
+**Latency:** none added on the common path; a relay that adds a [...] reference waits for a
+spoken yes, which is the point. **Cost:** none on the common path; a bracketed relay costs
+one more model reply and the user's confirming turn. **Failure mode:** a gate refuses a send the user wanted; the
 model says why and the user names the pane. That is recoverable; a misplaced instruction
 in a live agent is not. **What it leaves open:** which window fits, stale or fresh, is the
 backend's judgement from idle ages and context, and it can still pick the wrong one;

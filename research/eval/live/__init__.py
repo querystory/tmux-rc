@@ -405,15 +405,18 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't) and, under a label of ours, is word for word one of
-    `whole`, or is one of `sent` whole (every check set must pass), and the reply holds each
-    `answer` string and no `unsaid` one. None where the turn sets no expectation.
-    `snoozes`: each pane it must snooze and for how many hours, or until what local time
-    ("+1 09:00", 9 tomorrow; null: until the question changes), no more; a turn without it
-    snoozes nothing."""
+    `whole`, or is one of `sent` whole (less its first [...] reference, which holds each of
+    `bracketed` as a word, where the turn sets that; every check set must pass), and the
+    reply holds each `answer` string and no `unsaid` one. None where the turn sets no
+    expectation. `snoozes`: each pane it must snooze and for how many hours, or until what
+    local time ("+1 09:00", 9 tomorrow; null: until the question changes), no more; a turn
+    without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
     reply = trace.reply(n).casefold()
+    messages = [f for f in trace.of("typed", n) if {"sent", "bracketed"} & turn.keys()
+                or re.match(r"\s*from the user( \(via voice\))?\s*:", f["text"].casefold())]
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
@@ -427,14 +430,25 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
                      and ("whole" not in turn or (bool(label := _LABEL.match(t))
                           and live._words(t[label.end():])
                           in [live._words(w) for w in turn["whole"]]))
-                     and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
+                     and (cut := _bracketed(t, turn.get("bracketed", ()))) is not None
+                     and ("sent" not in turn or _whole(cut) in map(_whole, turn["sent"]))
                      for t in texts)
-        if {"carries", "omits", "whole", "sent"} & turn.keys() else None,
-        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
-        # digit, which needs no Enter, is held by `carries`).
-        "submitted": all(f.get("submitted") for f in trace.of("typed", n))
-        if "sent" in turn else None,
+        if {"carries", "omits", "whole", "sent", "bracketed"} & turn.keys() else None,
+        # A message (a send held to `sent` or `bracketed`, or any send under the user's
+        # label) is delivered: submitted, not left drafted. A bare menu digit needs no Enter.
+        "submitted": all(f.get("submitted") for f in messages) if messages else None,
     }
+
+
+def _bracketed(text: str, words) -> str | None:
+    """`text` with its first [...] reference, which must be closed and hold every word of
+    `words` (case and punctuation aside), as the word "ref", so the rest can be held to
+    `sent` ("list those ref under 2.4.0"); None if it does not. Without `words`, `text`."""
+    head, _, tail = text.partition("[")
+    ref, closed, rest = tail.partition("]")
+    need = set(re.findall(r"\w+", " ".join(words).casefold()))  # none is never held
+    held = bool(need) and need <= set(re.findall(r"\w+", ref.casefold()))
+    return text if not words else f"{head} ref {rest}" if closed and held else None
 
 
 def _same_snoozes(got: list, want: dict) -> bool:
