@@ -650,7 +650,11 @@ def _ground_visible_fields(
             result["links"] = retry["links"]
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
                         "offers", "copyables", "fresh", "recent_sessions")
-        if result.get("tool") == "omp":  # a rejected rewind leaves the tables it never read
+        tools = {result.get("tool")}
+        if retry and not host_tool and isinstance(retry.get("tool"), str):
+            result["tool"] = retry["tool"]  # no process proves one: the re-read's stands
+            tools.add(retry["tool"])
+        if "omp" in tools:  # a rejected rewind leaves the tables it never read
             state_fields += ("subagents", *(("tables", "tasks") if bad_question else ()))
         for key in state_fields:
             result.pop(key, None)
@@ -658,8 +662,6 @@ def _ground_visible_fields(
             for key in state_fields:
                 if key in retry:
                     result[key] = retry[key]
-            if not host_tool and isinstance(retry.get("tool"), str):
-                result["tool"] = retry["tool"]  # no process proves one: the re-read's stands
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.

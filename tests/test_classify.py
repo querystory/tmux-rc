@@ -375,18 +375,20 @@ def test_screen_inferred_omp_drops_a_rejected_questions_tables():
     assert not result.get("question") and not result.get("tables")
 
 
+@pytest.mark.parametrize(("command", "tool"), [("omp", "omp"), ("bash", "unknown")])
 @pytest.mark.parametrize("rejected", [
-    {"question": {"prompt": "Which color do you prefer?", "answer_style": "text"}},
+    {"question": {"prompt": "Which fruit do you prefer?", "answer_style": "text"}},
     {"rewind": {"entries": [{"text": "old turn"}]}},
 ])
-def test_omp_retry_that_clears_subagents_drops_the_first_reads_roster(rejected):
+def test_omp_retry_that_clears_subagents_drops_the_first_reads_roster(rejected, command, tool):
     # The roster always goes with the rejected read; its tables only with a rejected question.
-    first = {"tool": "omp", "activity": "waiting", "waiting_on": "user", **rejected,
+    # A wrapped pane's re-read may be the first to name omp.
+    first = {"tool": tool, "activity": "waiting", "waiting_on": "user", **rejected,
              "subagents": [{"label": "scout", "state": "running"}],
              "tables": [{"headers": ["Shade"], "rows": [["Teal"]]}]}
     retry = {"tool": "omp", "activity": "idle", "subagents": []}
     reads = iter([first, retry])
-    result = classify(_pane("omp", "π > Colors"),
+    result = classify(_pane(command, "π > Colors"),
                       f"\x1e[visible screen]\x1f\n{_RECEIPT} π > ◒ GPT-5.5\n",
                       lambda system, text: next(reads))
     assert not result.get("subagents") and not result.get("agents")
