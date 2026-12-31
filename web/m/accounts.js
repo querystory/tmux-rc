@@ -79,6 +79,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
   // app.js routes it here through follow().
   let profiles = [], defaults = {}, shared = {}, filter = [];
+  let openPicker = null; // the New window sheet's account step, redrawn when the accounts change
+  // session \n provider: { checked, dir, name } while that default saves; its box holds it, disabled, in every sheet.
+  const saving = {};
   const signedIn = () => profiles.filter((p) => p.signed_in);
   const several = (provider) => signedIn().filter((p) => p.provider === provider).length > 1;
   const any = () => PROFILED.some(several);
@@ -113,7 +116,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
     ({ profiles, sessions: defaults, shared } = data);
-    repaint(paintFilter);
+    repaint(paintFilter); openPicker?.();
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
   }
@@ -204,36 +207,50 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- New window: after an agent with several accounts is picked, its account step, preset
   // to the session's default (what would start today), then Start; Back returns to the agents ----
   const set = (session, provider) => !!defaults[session]?.[provider]; // its tmux env names a dir
-  // New session mode: what it starts on (its default is set once it exists).
-  const startsOn = (def) => def ? `A new session starts on <b style="color:var(--acct-${def.color})">${esc(def.name)}</b>.` : "A new session starts on none of these accounts.";
+  // New session mode: what its later windows start on (its default is set once it exists); Start uses the pick.
+  const startsOn = (def) => def ? `Later windows in a new session start on <b style="color:var(--acct-${def.color})">${esc(def.name)}</b>.` : "Later windows in a new session start on none of these accounts.";
   function picker(choices, select) {
     const box = document.createElement("div");
     box.className = "acct-picker";
-    const picks = {}, done = new AbortController();
-    let step = null; // { provider, start } while the account step shows
+    const done = new AbortController();
+    // { provider, start, tapped, pick } while the account step shows: the account tapped on it (kept
+    // across sessions, gone with the step), and the account shown.
+    let step = null;
     const paint = () => {
       const session = select.value;
+      // The account shown signed out elsewhere, or one account left: the agents again, said in the
+      // sheet, so nothing launches on an account the user did not see picked.
+      const gone = step?.pick && !byDir(step.pick)?.signed_in;
+      if (gone) document.getElementById("launch-error").textContent = "The account you picked signed out. Pick again.";
+      if (step && (gone || !several(step.provider))) step = null;
       choices.hidden = !!step; box.hidden = !step;
-      box.innerHTML = PROFILED.filter(several).map((provider) => {
-        const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
-        const pick = byDir(picks[provider]) || def || mine[0];
-        picks[provider] = pick.dir;
+      // A redraw puts keyboard focus back on the same control (named by its data- attributes) unless it is
+      // now disabled (a default saving), else on the account picked, else (the step gone) on the session,
+      // which launches nothing on Enter.
+      const name = (el) => [...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `${a.name}=${a.value}`).join();
+      const was = box.contains(document.activeElement) && name(document.activeElement);
+      draw(box, PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
+        // The account shown: the one tapped, else the session's default (what would start today).
+        const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
+        const pick = mine.find((p) => p.dir === step.tapped) || def || mine[0], held = saving[`${session}\n${provider}`];
+        step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
           + `${provider in ENV ? '<button type="button" class="add" data-add>+ Add account</button>' : ""}</div>`
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
           + (!(provider in ENV) ? "" : !session ? `<p class="acct-default">${startsOn(def)}</p>`
-            : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${set(session, provider) && pick === def ? "checked" : ""}> Use <b>${esc(pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
+            : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? held.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc(held?.name ?? pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
-      }).join("");
+      }).join("")); // unchanged, it keeps its buttons through a refresh
+      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => !el.disabled && name(el) === was) || (step ? box.querySelector("[aria-pressed=true]") : select))?.focus();
     };
     const back = () => { step = null; paint(); };
     box.onclick = (e) => {
       const b = e.target.closest("button[data-dir]");
-      if (b) { picks[b.dataset.provider] = b.dataset.dir; paint(); }
+      if (b) { step.tapped = b.dataset.dir; paint(); }
       if (e.target.closest("[data-add]")) { select.closest("dialog").close(); open("name"); }
       if (e.target.closest("[data-start]")) step.start();
       if (e.target.closest("[data-back]")) back();
@@ -241,18 +258,21 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
-      try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? picks[provider] : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      delete picks[provider]; await refresh(); paint();
+      const session = select.value, k = `${session}\n${provider}`, save = saving[k] = { checked: e.target.checked, dir: step.pick, name: byDir(step.pick).name }; paint();
+      try { await post("/api/accounts/default", { session, dir: save.checked ? save.dir : "", provider }); } catch { notice("The session default could not be set.", 6000); }
+      await refresh(); delete saving[k];
+      openPicker?.(); // the sheet open now, which may not be this one
     };
-    // Another session (or New session…) is a fresh choice: its default, and the agents again.
-    select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
-    choices.before(box); paint();
+    // Another session keeps the step and the account tapped; its default line is redrawn.
+    select.addEventListener("change", paint, { signal: done.signal });
+    choices.before(box); paint(); openPicker = paint;
     return {
-      account: (provider) => several(provider) ? picks[provider] : undefined,
+      account: (provider) => step?.provider === provider ? step.pick : undefined, // the account Start shows
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
-      back, // the agents again: the sheet changed what a tap on one does
-      remove: () => { done.abort(); box.remove(); choices.hidden = false; },
+      // The agents again: the sheet changed what a tap on one does. With a start, only if its step shows.
+      back: (start) => (!start || step?.start === start) && back(),
+      remove: () => { done.abort(); box.remove(); choices.hidden = false; if (openPicker === paint) openPicker = null; },
     };
   }
 
