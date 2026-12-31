@@ -1584,8 +1584,10 @@ class Watcher:
         with self._asks_writing:
             events = []
             try:
-                if self._resumed is None and self._server:
-                    self._load_asks(self._server, tmux.list_panes() if self.tmux_running else [])
+                # No tmux since the start (after a reboot): this boot's id tells what is gone.
+                server = self._server or (None if self.tmux_running else tmux.server_uid())
+                if self._resumed is None and server:
+                    self._load_asks(server, tmux.list_panes() if self.tmux_running else [])
                 with self._publish_lock:
                     events, self._ask_events = self._ask_events, []
                 if events:

@@ -734,10 +734,18 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     w._publish_states([], record_history=False)
     assert rows()[6][:2] == (90, 90)
     w = start([pane])
+    show(92)  # and one the next daemon finds with no tmux server up, as after a reboot
+    asyncio.run(w.stop())
+    monkeypatch.setattr(tmux, "server_running", lambda: False)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "boot-2:0")
+    clock[0] = 94
+    Watcher(None, use_llm=False, history=h)._tick()
+    assert rows()[7][:2] == (92, 92)
+    w = start([pane])
     w.target = "%4"  # one pane watched: no log, its view cannot tell closed from unwatched
     show(95)
     asyncio.run(w.stop())
-    assert len(rows()) == 7
+    assert len(rows()) == 8
 
 
 def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
