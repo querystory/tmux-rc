@@ -1,0 +1,11 @@
+{
+  "description": "Invented: an Antigravity turn that ended on a report, its empty > input box under it, with agy's own run state 'idle'. The record agrees with the screen: idle, nothing asked.",
+  "current_command": "agy",
+  "turn_live": false,
+  "capture": "[visible screen]\n      ▄▀▀▄        Antigravity CLI 1.6.4\n     ▀▀▀▀▀▀       ⟪dim⟫reader@example.org\n    ⟪/dim⟫▀▀▀▀▀▀▀▀\n\n> rename the tide table columns to snake_case everywhere\n\n  Explored 3 files, edited 3 files, ran 1 command\n\n  Renamed the columns in tide_feed.py, harbor_report.py and the chart script\n  (HighWater -> high_water, LowWater -> low_water). The tests pass.\n\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫>\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────\n? for shortcuts                                                    ⟪/dim⟫auto⟪dim⟫ · Gemini Neon · high⟪/dim⟫",
+  "expected": {
+    "tool": "antigravity",
+    "activity": "idle",
+    "headline": "Renamed tide table columns to snake_case in three files; tests pass"
+  }
+}

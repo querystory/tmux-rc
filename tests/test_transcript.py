@@ -3,17 +3,25 @@ Claude or Codex session file located from the pane."""
 
 import concurrent.futures
 import contextvars
+import fcntl
 import json
 import os
+import select
+import shlex
+import signal
+import sqlite3
+import subprocess
+import termios
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, suppress
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from openbus import plan_usage, transcript
+from openbus import antigravity, plan_usage, tmux, transcript
 from openbus.tmux import Pane
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -747,3 +755,68 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
     assert plan_usage._agent("10", "claude") == "11"
     assert walked == ["10", "11"]  # stopped before descendant 12
     assert programs == ["10"]  # skipped cmdline read once comm matched "claude"
+
+
+def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path, monkeypatch):
+    """agy's turn state is the row Agent View reads for the conversation the pane's foreground
+    agy holds the presence lock of, reread as agy writes its log. A suspended agy job's row,
+    another program in front, and a conversation with no row yet say nothing."""
+    home = tmp_path / ".gemini"
+    (home / "antigravity-cli/presence").mkdir(parents=True)
+    for c in ("front", "back"):
+        (home / f"antigravity-cli/presence/{c}.lock").touch()
+    agy = tmp_path / "agy"
+    agy.symlink_to("/bin/sh")
+    with closing(sqlite3.connect(home / antigravity.STORE, isolation_level=None)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA wal_autocheckpoint=0")  # every change stays in the log
+        db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT,"
+                   " not_fully_idle NUMERIC)")
+        db.execute("INSERT INTO conversation_summaries VALUES ('front',"
+                   " 'CASCADE_RUN_STATUS_RUNNING', 0), ('back', 'CASCADE_RUN_STATUS_IDLE', 0)")
+        # A shell leading a terminal of its own, with job control: one agy job suspended in
+        # the background, another in front.
+        def job(c):
+            lock = home / f"antigravity-cli/presence/{c}.lock"
+            return shlex.join([str(agy), "-c", 'exec 3<"$0"; echo; read -r _', str(lock)])
+        main, tty = os.openpty()
+        def lead():
+            os.setsid()
+            fcntl.ioctl(tty, termios.TIOCSCTTY, 0)
+        # The shell outlives its front job only to end and reap the suspended one.
+        jobs = f"set -m; {job('back')} & b=$!; {job('front')}; kill -9 $b; wait -f $b"
+        p = subprocess.Popen(["bash", "-c", jobs],
+                             env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
+                             stdin=tty, stdout=tty, stderr=tty,
+                             preexec_fn=lead)  # noqa: PLW1509 (no threads; only the child can take a terminal)
+        os.close(tty)  # the child's exit now reads as EOF here
+        try:
+            seen = b""
+            while seen.count(b"\n") < 2 and select.select([main], [], [], 5)[0]:
+                seen += os.read(main, 64)  # both hold their locks
+            assert seen.count(b"\n") >= 2
+            pane = Pane("work", "0", "agy", "0", "%0", "agy", "t", "/x", pid=str(p.pid))
+            assert transcript.read_pane(pane, "").turn_live is True  # front's, never back's
+            db.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE',"
+                       " not_fully_idle = 1 WHERE conversation_id = 'front'")  # background work
+            assert transcript.turn_live(pane, "") is True
+            db.execute("UPDATE conversation_summaries SET not_fully_idle = 0")
+            db.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_RUNNING'"
+                       " WHERE conversation_id = 'back'")
+            assert transcript.turn_live(pane, "") is False
+            assert transcript.read_pane(replace(pane, current_command="vim"), "").turn_live is None
+            db.execute("DELETE FROM conversation_summaries WHERE conversation_id = 'front'")
+            assert transcript.turn_live(pane, "") is None  # no row for it yet
+            # A Claude suspended behind it is not on screen: its transcript is never read.
+            monkeypatch.setattr(transcript, "_claude_file", lambda _p: pytest.fail("read Claude"))
+            assert transcript.read_pane(pane, "") == (None, None, None, None)
+        finally:
+            os.write(main, b"\n")  # the front job's read returns; the shell ends the other
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                for pid in reversed(list(tmux.processes(p.pid))):  # its jobs before the shell
+                    with suppress(ProcessLookupError):
+                        os.kill(int(pid), signal.SIGKILL)
+                p.wait()
+            os.close(main)

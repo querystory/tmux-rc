@@ -614,6 +614,7 @@ def _unblocked_ask(result: dict) -> None:
 
 def _ground_visible_fields(
     result: dict, text: str, pane: Pane, llm_fn, prompt: str, host_tool: str | None,
+    turn_live: bool | None = None,
 ) -> None:
     """Validate actionable fields against their UI evidence, retrying once on that slice."""
     if result.get("tool") == "shell":
@@ -662,9 +663,9 @@ def _ground_visible_fields(
     if bad_action and bad_session and identity_chrome:
         evidence = f"{evidence}\n\n{identity_chrome}"
     # With no status chrome, an identity re-read has nothing to read a title from.
+    context = _parser_context(pane, None, host_tool, visible, turn_live=turn_live)
     retry = llm_fn(
-        prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
-        f"{_auto_mode_trailer(visible) if bad_action else ''}",
+        prompt, f"{context}\n\n{evidence}{_auto_mode_trailer(visible) if bad_action else ''}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
     if retry:
@@ -1094,7 +1095,8 @@ def _auto_mode_trailer(visible: str) -> str:
 
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
-                    visible: str = "", known: tuple[str, ...] = ()) -> str:
+                    visible: str = "", known: tuple[str, ...] = (),
+                    turn_live: bool | None = None) -> str:
     context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
@@ -1107,6 +1109,8 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
         state = omp["state"]
         state = "idle" if state == ">" else "waiting" if state == "!" else "running"
         context += f"; omp live run state is '{state}'"
+    if host_tool == "antigravity" and turn_live is not None:
+        context += f"; agy run state is '{'running' if turn_live else 'idle'}'"
     return context + "]"
 
 
@@ -1374,7 +1378,7 @@ def classify(  # noqa: PLR0913
     pane's last classified activity, held onto when the parse fails (see below). `known`
     is the GitHub repositories of other local checkouts, which a PR may belong to. `reply`
     is the agent's last message from its transcript, whose code blocks become copyables;
-    `turn_live` whether Codex's rollout has its turn open (transcript.turn_live).
+    `turn_live` whether Codex's rollout, or agy's list, has its turn open (transcript.turn_live).
     Returns the model's JSON with pane_id/label merged in; on no/failed LLM a minimal
     heuristic dict."""
     visible = _visible(text)
@@ -1383,8 +1387,8 @@ def classify(  # noqa: PLR0913
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
-               f"{_auto_mode_trailer(visible)}")
+    context = _parser_context(pane, repository, process_tool, visible, known, turn_live)
+    payload = f"{context}\n\n{payload}{_auto_mode_trailer(visible)}"
     result = None
     prompt = ""
     if llm_fn:
@@ -1453,7 +1457,7 @@ def classify(  # noqa: PLR0913
     # Before grounding, since a misquoted ask would otherwise send the re-read a viewport
     # cut above the quota notice (the re-read's own ask is dropped inside it).
     _unblocked_ask(result)
-    _ground_visible_fields(result, text, pane, llm_fn, prompt, process_tool)
+    _ground_visible_fields(result, text, pane, llm_fn, prompt, process_tool, turn_live)
     # OpenCode answer bullets and omp Ask radios are not tasks. Match genuine visible
     # checkbox rows after a bounded re-read, whose replacement fields need grounding too.
     if result.get("tool") in ("opencode", "omp") and "tasks" in result:

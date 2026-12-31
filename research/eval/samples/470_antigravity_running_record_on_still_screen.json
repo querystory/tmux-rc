@@ -1,0 +1,11 @@
+{
+  "description": "Invented: an Antigravity screen that sits still between steps, its empty > input box under a progress note, while agy's own run state (its conversation list) is 'running'. The screen alone reads like an ended turn; the record says agy is still working.",
+  "current_command": "agy",
+  "turn_live": true,
+  "capture": "[visible screen]\n      ▄▀▀▄        Antigravity CLI 1.6.4\n     ▀▀▀▀▀▀       ⟪dim⟫reader@example.org\n    ⟪/dim⟫▀▀▀▀▀▀▀▀\n\n> rename the tide table columns to snake_case everywhere\n\n  Explored 3 files, edited 1 file\n\n  Renamed the columns in tide_feed.py (HighWater -> high_water, LowWater -> low_water).\n  Two readers still use the old names: harbor_report.py and the chart script.\n\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫>\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────\n? for shortcuts                                                    ⟪/dim⟫auto⟪dim⟫ · Gemini Neon · high⟪/dim⟫",
+  "expected": {
+    "tool": "antigravity",
+    "activity": "running",
+    "headline": "Renaming tide table columns to snake_case; two readers left"
+  }
+}
