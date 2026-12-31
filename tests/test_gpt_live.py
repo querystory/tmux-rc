@@ -87,11 +87,11 @@ class Browser:
         self.messages.append(message)
 
 
-def session(events=(), *, closed=True):
+def session(events=(), *, closed=True, made=None):
     meter = L._Meter("test", "test", G.ENTRY)
     meter.usage = G.Usage(G.BACKEND)
     events = [*events, {"type": "session.closed"}] if closed else events
-    return G.Session(Wire(events), Browser(), Watcher(), meter)
+    return G.Session(Wire(events), Browser(), Watcher(), meter, made)
 
 
 async def drain(s):
@@ -672,7 +672,7 @@ def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
 
 def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypatch):
     made, flags, ran, audited = dive.Dive(None), [], [], []
-    s = G.Session(Wire(), Browser(), Watcher(), L._Meter("test", "test", G.ENTRY), made)
+    s = session(made=made)
 
     async def flag(words):
         flags.append(words)
@@ -722,7 +722,7 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypa
 
 def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
     made = dive.Dive(None)
-    s = G.Session(Wire(), Browser(), Watcher(), L._Meter("test", "test", G.ENTRY), made)
+    s = session(made=made)
 
     async def go():
         end = asyncio.get_running_loop().create_future()
@@ -740,15 +740,14 @@ def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
 
 def test_a_dives_backend_has_what_was_said_and_done_in_order():
     """GPT-Live's own version can end on old words, which had a cancelled press made again."""
-    made, meter = dive.Dive(None), L._Meter("test", "test", G.ENTRY)
-    meter.usage = G.Usage(G.BACKEND)
+    made = dive.Dive(None)
 
     def said(who, words, start):
         return {"type": f"session.{who}_transcript.delta", "delta": words,
                 "start_ms": start, "end_ms": start + 300}
 
     async def go():
-        s = G.Session(Wire(), Browser(), Watcher(), meter, made)
+        s = session(made=made)
         phone = s.browser.send_json
 
         async def taken(message):  # slow or not, words count from when they were said
@@ -810,8 +809,7 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
 
 
 def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
-    s = session()
-    s.dive = dive.Dive(None)
+    s = session(made=dive.Dive(None))
     s.dive.shots = [b"jpeg", b"then"]
 
     async def go():
@@ -825,11 +823,10 @@ def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():
-    made, meter = dive.Dive(None), L._Meter("test", "test", G.ENTRY)
-    meter.usage = G.Usage(G.BACKEND)
+    made = dive.Dive(None)
 
     async def go():
-        s = G.Session(Wire(), Browser(), Watcher(), meter, made)
+        s = session(made=made)
 
         async def never(_):
             await asyncio.Event().wait()

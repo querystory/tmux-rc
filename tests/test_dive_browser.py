@@ -36,6 +36,10 @@ async def click(d, *words):
     done = await d.run([{"do": "click", "ref": await at(d, *words)}])
     assert done["status"] == "ok", [words, done]
     return done
+async def stops(d, why, *steps):
+    done = await d.run([*steps])
+    assert done["status"] == "stopped" and why in done["reason"], [why, done]
+    return done
 async def tap(d, element):  # the user's finger on the picture
     spot = await d._run(d.ui, f"{element}.getBoundingClientRect().toJSON()")
     await d.told("dive_hand", {"x": spot["x"] + spot["width"] / 2,
@@ -90,17 +94,16 @@ async def main():
         await refused('button "', "esume")
         # With one agent open, a row of the list beside it still holds another's answer.
         row = await at(d, 'button "ship it" in the row of "preview deploy')
-        out["elsewhere"] = await d.run([{"do": "click", "ref": row}])
+        held = await stops(d, "answers %5", {"do": "click", "ref": row})
+        assert held["requests_done"] == 0
         # Home again by the logo, a new page, no agent is open: the list's answers ask.
         await click(d, "link", "tmux-rc sessions")
         row = await at(d, 'button "ship it" in the row of "preview deploy')
         d.heard("User", "ship it", new=True)
         d.spoke, d.order = 0, (None, d.said_at)
         d.stopped = d.order
-        home = await d.run([{"do": "click", "ref": row, "again": "Ship it."}])
-        assert "tapped Cancel" in home["reason"]
-        again = await d.run([{"do": "click", "ref": row}])
-        assert "cancelled before" in again["reason"], again  # not asked for since
+        await stops(d, "tapped Cancel", {"do": "click", "ref": row, "again": "Ship it."})
+        await stops(d, "cancelled before", {"do": "click", "ref": row})  # not asked for since
         # A button's message is not the box's, even one Dive has typed there word for word.
         await click(d, "link", "refunds")
         for _ in range(2):
@@ -126,9 +129,8 @@ async def main():
         await click(d, "link", "tmux-rc sessions")  # which loads the app afresh
         await click(d, 'button "Settings')
         await d._run(d.ui, "document.getElementById('export-open').scrollIntoView()")
-        export = await d.run([{"do": "click", "ref": await at(d, "Export all: only from",
-                                                                 "disabled")}])
-        assert "greyed out" in export["reason"], export
+        await stops(d, "greyed out", {
+            "do": "click", "ref": await at(d, "Export all: only from", "disabled")})
         assert await d._run(d.ui, "fetch('/api/export').then((r) => r.status)") == 204
         await tap(d, "document.getElementById('export-open')")
         assert not await d._run(d.ui, "document.getElementById('export-dialog').open")
@@ -157,7 +159,7 @@ async def main():
             menu.style = "position: fixed; inset: auto auto 0 0; z-index: 99; padding: 150px 60px";
             document.elementFromPoint(700, 600).parentElement.append(menu);
             setTimeout(() => menu.remove(), 3000); })()''')
-        assert "covered or gone" in (await d.run([{"do": "click", "ref": row}]))["reason"]
+        await stops(d, "covered or gone", {"do": "click", "ref": row})
         assert 'checkbox "Agreed" [checked' in await d.look()
         await asyncio.sleep(3)
         await tap(d, "document.getElementById('viewer-get')")
@@ -176,7 +178,8 @@ async def main():
         await d.run([{"do": "back"}, {"do": "key", "key": "ArrowDown"}])
         d._shoot = shoot
         assert [url.partition("?")[0] for url in showed] == ["/scratch/ab-sweep-interim/"] * 2
-        await d._run(d.ui, "location.href = '/m'; 1")
+        await d.cdp.call("Page.navigate", d.ui, url=f"{d.base}/m")
+        await d.drawn()
         asked = len(out["cards"])
         await click(d, "link", "refunds")
         send = {"do": "click", "ref": await at(d, 'button "Send message"',
@@ -186,16 +189,27 @@ async def main():
         for words in ("tell refunds", "hold until  Friday", "then ask"):
             d.heard("User", words, new=True)
         d.spoke, d.order = 0, (None, d.said_at)
-        told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
-        assert "gets the user's own words" in told["reason"], told
+        await stops(d, "gets the user's own words",
+                    {"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send)
         for told, picks in (("via voice", False), ("#413", False), ("then ask", True)):
             got = await d.run([{"do": "click", "ref": box}, {
                 "do": "type", "told": told, "sees": ["#413"], "said": f"u{len(d.spoken)}"}])
             assert picks or "quote those words as `told`" in got["reason"], got["reason"]
             assert d.told_to == picks, told  # in the message's own quote, not an older line
-        for bad in ({"ref": [], "text": "x"}, {"ref": box, "said": "u1", "text": "x"},
-                    {"ref": box, "said": "u1"}):
-            assert (await d.run([{"do": "type", **bad}]))["status"] == "stopped"
+        for why, bad in (
+                ("give `said` alone", {"do": "type", "ref": box, "said": "u1", "text": "x"}),
+                ("nothing was typed", {"do": "type", "ref": box, "said": "u1"}),
+                ("keys are", {"do": "key", "key": []}),
+                ("scroll to one", {"do": "scroll", "to": {}}),
+                ("number on the screen", {"do": "type", "ref": [], "text": "x"}),
+                *(("number on the screen", {"do": "click", "name": "Dashboard", "ref": ref})
+                  for ref in (["1"], [])),
+                *(("four numbers", {"do": "zoom", "area": area}) for area in (
+                    None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 10**400],
+                    {0: 1, 1: 1, 2: 9, 3: 9}, [False, 0, True, 9]))):
+            d.shots.clear()
+            await stops(d, why, bad)  # and the call goes on
+            assert bad["do"] != "zoom" or not d.shots
         told = await d.run([{"do": "click", "ref": box}, {  # typed where it just clicked
             "do": "type", "told": "Hold until friday.",
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
@@ -214,11 +228,10 @@ async def main():
         await asyncio.sleep(0.5)
         assert len(out["typed"]) == 2, out
         d.spoke, d.order = 0, (None, d.said_at)
-        held = await d.run([again, {"do": "click", "name": "Send message"}])
-        assert "has not said to tell refunds" in held["reason"], held["reason"]
+        sends = again, {"do": "click", "name": "Send message"}
+        await stops(d, "has not said to tell refunds", *sends)
         d.offered = d.offered[0], 0  # they were asked, and spoke
-        held = await d.run([again, {"do": "click", "name": "Send message"}])
-        assert "tapped Cancel" in held["reason"], held["reason"]
+        await stops(d, "tapped Cancel", *sends)
         assert "openbus/dive.py, and could it be shorter" in out["cards"].pop()
         d.told_to = True  # what picked an agent for a draft picks none for the next
         await d.run([{"do": "type", "ref": box, "text": "/help"}])
@@ -236,10 +249,11 @@ async def main():
         await d.run([{"do": "type", "ref": await at(d, "field", "Message"), "text": "hi",
                       "enter": "false"}])
         assert " sent" not in await d._run(d.ui, "document.title")  # "false" presses no Enter
-        out["unsent"] = await click(d, "Send message")
+        assert await click(d, "Send message") == {
+            "status": "ok", "steps_done": 1, "requests_done": 0}
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
-        out["at"] = await d._run(d.ui, "location.pathname")
+        assert await d._run(d.ui, "location.pathname") == "/m"
         # Steps leave a picture of the whole page. A close-up is sharp, and in no live picture,
         # which goes on as it was.
         size = '''(async (jpeg, x = 0, y = 0) => { const i = await createImageBitmap(new Blob([
@@ -288,10 +302,6 @@ async def main():
         assert not (await asyncio.wait([ready], timeout=1.5))[0]
         await d._run(d.ui, 'document.documentElement.classList.remove("unstyled")')
         await asyncio.wait_for(ready, 5)
-        for area in (None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 10**400],
-                     {0: 1, 1: 1, 2: 9, 3: 9}, [False, 0, True, 9]):
-            assert "four numbers" in (await d.run([{"do": "zoom", "area": area}]))["reason"]
-        assert not d.shots
         await d._run(d.ui, 'document.getElementById("mark").remove()')
         # What a password or sign-in field holds is in no outline and no log.
         kept = []
@@ -314,14 +324,15 @@ async def main():
             await d._run(d.ui, '''(() => { const a = [...document.querySelectorAll("a")].find(
                 (e) => /terraform plan review/.test(e.innerText)); a.innerText = "prod deploy";
             })()''')
-        out["moved"] = await d.run([{"do": "click", "ref": row}])
+        moved = await stops(d, "prod deploy", {"do": "click", "ref": row})
+        assert 'link "prod deploy"' in moved["screen"]  # to choose from
         # A backend goes by its own old steps: a number since redrawn, or none, still finds the
         # one control of that name, and an answer that two rows give is not guessed at.
         name = re.search('link "(refunds[^"]*)"', d.screen)[1]
         for step in ({"ref": row}, {"ref": 1}, {}):
             await click(d, "link", "Dashboard")
-            out["named"] = await d.run([{"do": "click", "name": name, **step}])
-            assert out["named"]["status"] == "ok", out["named"]
+            named = await d.run([{"do": "click", "name": name, **step}])
+            assert named["status"] == "ok", named
         for _ in range(40):  # back never leaves the app
             if (gone := await d.run([{"do": "back"}]))["status"] == "stopped":
                 break
@@ -334,7 +345,7 @@ async def main():
         await d._run(d.ui, '''document.querySelectorAll("#sb-scroll a[href*=pane]").forEach(
             (a, i) => { if (i < 2) a.ariaLabel = "twin"; }); 1''')
         await d.look()
-        out["twins"] = await d.run([{"do": "click", "name": "twin"}])
+        await stops(d, "2 controls", {"do": "click", "name": "twin"})
         # Typing in the sidebar's search leaves the app exactly as tall as its window, and a
         # match under the fold is scrolled to by the click itself.
         # Its list ends above the window's own edge, and just under that is below too.
@@ -343,19 +354,12 @@ async def main():
                          deviceScaleFactor=1, mobile=False)
         await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"),
                       "text": "lint"}])
-        out["fold"] = await d._run(d.ui, fold)
-        await at(d, 'link "lint autofix')
-        out["below"] = next(x for x in d.screen.splitlines() if 'link "lint autofix' in x)
-        await click(d, 'link "lint autofix')
-        out["opened"] = await d._run(d.ui, "location.hash")
-        for ref in (["1"], []):
-            bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
-            assert "number on the screen" in bad["reason"]  # and the call goes on
-        for bad, why in (({"do": "key", "key": []}, "keys are"),
-                         ({"do": "scroll", "to": {}}, "scroll to one of")):
-            assert why in (await d.run([bad]))["reason"]
+        assert await d._run(d.ui, fold) == [500, 500]
+        await click(d, 'link "lint autofix', "(below)")
+        assert "pane=%2510" in await d._run(d.ui, "location.hash")
         # Scrolling says which of the areas, by what each holds.
-        out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
+        many = await stops(d, "more than one area", {"do": "scroll", "to": "down"})
+        assert 'scroll area from "Dashboard" to "' in many["screen"]
         # A name also on what the outline had no room for is still one name.
         await d._run(d.ui, '''(() => { const more = document.createElement("div"); more.id = "more";
             more.style = "position: fixed; right: 0; top: 2000px; width: 99px";
@@ -373,19 +377,19 @@ async def main():
         await at(d, 'button "front"')
         assert (await d.run([{"do": "scroll"}]))["status"] == "ok"
         await asyncio.sleep(0.5)
-        out["front"] = await d._run(d.ui, '''["front", "behind"].map((id) => {
+        assert [True, False] == await d._run(d.ui, '''["front", "behind"].map((id) => {
             const box = document.getElementById(id), top = box.scrollTop; box.remove();
             return top > 0; })''')
         # A row that is redrawn as the field typed in is left, or as the phone is told of the press.
         await d._run(d.ui, '''document.getElementById("search").addEventListener("blur", () => {
             document.getElementById("dash-nav").ariaLabel = "Delete all"; }, { once: true })''')
-        out["left"] = (await d.run([
-            {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
-            {"do": "click", "ref": await at(d, 'link "Dashboard"')}]))["reason"]
+        await stops(d, "just changed",
+                    {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
+                    {"do": "click", "ref": await at(d, 'link "Dashboard"')})
         await d._run(d.ui, 'document.getElementById("dash-nav").ariaLabel = "Dashboard"')
         row = await at(d, 'link "Dashboard"')
         out["rename"] = True
-        out["changed"] = (await d.run([{"do": "click", "ref": row}]))["reason"]
+        await stops(d, "just changed", {"do": "click", "ref": row})
 logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
@@ -394,24 +398,8 @@ print(json.dumps(out))
              *["%48/compose merge"] * 3, "erge")
     for card, words in zip(got["cards"], asked, strict=True):
         assert words in card, got
-    assert got["elsewhere"]["requests_done"] == 0
-    assert "answers %5" in got["elsewhere"]["reason"], got["elsewhere"]
     assert got["typed"][:1] == [
         'From the user (via voice): "hold until Friday\nthen ask" [the assistant sees: #413]'], got
-    assert got["at"] == "/m"
-    assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
-    assert got["moved"]["status"] == "stopped"
-    assert "prod deploy" in got["moved"]["reason"]
-    assert 'link "prod deploy"' in got["moved"]["screen"]  # to choose from
-    assert "2 controls" in got["twins"]["reason"]
-    assert got["fold"] == [500, 500]
-    assert "(below)" in got["below"]
-    assert "pane=%2510" in got["opened"]
-    assert got["front"] == [True, False]
-    assert "just changed" in got["left"]
-    assert "just changed" in got["changed"]
-    assert "more than one area" in got["scroll"]["reason"]
-    assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]
 
 
 def test_a_browser_that_never_shows_the_app_is_a_failed_start(monkeypatch):

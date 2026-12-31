@@ -25,7 +25,7 @@ export function setupDive({ stage, licon, send, stop }) {
   function draw() {
     if (!size) return;
     const b = box();
-    if (following) view = { scale: Math.max(b.w / READABLE, 0), ...at };
+    if (following) view = { scale: b.w / READABLE, ...at };
     if (following && b.w > READABLE * 1.5) view.scale = Math.min(b.w / size.w, 1); // wide enough for its full width
     view = fitted(view, b, size);
     const left = b.w / 2 - view.x * view.scale, top = b.h / 2 - view.y * view.scale;

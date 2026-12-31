@@ -166,3 +166,12 @@ def test_the_route_serves_only_what_a_pr_of_the_pane_changes(garden, monkeypatch
         with pytest.raises(HTTPException) as refused:
             server.pane_pr_diff(*asked[:3], at[asked[2]], asked[3])
         assert refused.value.status_code == 404
+
+
+def test_a_program_a_clone_names_gets_none_of_the_daemons_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+    helpers.git(tmp_path, "init", "-q")
+    helpers.git(tmp_path, "config", "alias.keys", "!env")
+    seen = pr_lines.git(str(tmp_path / ".git"), "keys")
+    assert "GIT_TERMINAL_PROMPT=0" in seen
+    assert "sk-secret" not in seen

@@ -581,7 +581,7 @@ class Session:
             while not self.closing and dive_instructions(self.dive) != self.prompt:
                 await self.looked()  # and what was said while that went out
 
-    async def looked(self, _screen=None) -> None:
+    async def looked(self) -> None:
         """What a Dive's backend goes by changed: the screen, or what was said or done. Sent
         before a ui call's result is, so it goes on with what that call left."""
         text = dive_instructions(self.dive)
