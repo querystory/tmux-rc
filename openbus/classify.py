@@ -28,7 +28,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 
-from . import agents
+from . import agents, tmux
 from .agents import AGENTS, PROCESS_TOOLS
 from .config import summary_language_prompt
 from .tmux import (
@@ -38,6 +38,7 @@ from .tmux import (
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
+    SHELLS,
     SIDE_PANEL,
     VISIBLE_SCREEN,
     Pane,
@@ -222,8 +223,11 @@ _OMP_NOT_ASKING_RE = re.compile(
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. That walk
 # counts only the terminal's foreground group, so a stopped agent beside a foreground
-# `python3 server.py` proves nothing. Behind a shell no walk is made, since a suspended
-# agent there would claim the pane; the model reads such a pane's screen and title.
+# `python3 server.py` proves nothing. Behind a shell at its prompt no walk is made, since a
+# suspended agent there would claim the pane; the model reads such a pane's screen and title.
+# A shell running a command line (`sh -c`, as tmux runs a window's command and side-by-side
+# its agents) has no job control: its agent shares its foreground group and tmux names the
+# shell, so that shell is walked like an interpreter.
 def _programs(pid: str, group: str | None = None) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
     return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
@@ -233,7 +237,10 @@ def _host_tool(pane: Pane) -> str | None:
     """The agent the pane's process proves it is running, else None."""
     if tool := PROCESS_TOOLS.get(pane.current_command):
         return tool
-    if not pane.pid or not is_interpreter(pane.current_command):
+    flags = tmux.proc_read(pane.pid, "cmdline").split("\0")[1:2] if pane.pid else []
+    hosted = is_interpreter(pane.current_command) or (
+        pane.current_command in SHELLS and flags == ["-c"])  # sh -c: see above
+    if not pane.pid or not hosted:
         return None
     group = proc_stat(pane.pid)[5:6]  # the terminal's foreground group
     found = _programs(pane.pid, *group) & PROCESS_TOOLS.keys()
@@ -1584,7 +1591,7 @@ def classify(  # noqa: PLR0913
         read_it = _obvious_idle(text)
         result = {
             "tool": "shell"
-            if pane.current_command in ("bash", "zsh", "sh", "fish")
+            if pane.current_command in SHELLS
             else "unknown",
             "activity": "idle" if read_it else (prev_activity or "unknown"),
         }
@@ -1597,7 +1604,7 @@ def classify(  # noqa: PLR0913
     # names (OpenCode showing "Claude Opus" is still OpenCode).
     if process_tool:
         result["tool"] = process_tool
-    elif pane.current_command in ("bash", "zsh", "sh", "fish") and _obvious_idle(visible):
+    elif pane.current_command in SHELLS and _obvious_idle(visible):
         # A returned shell prompt is stronger evidence than an agent in history.
         if result.get("tool") != "shell":
             result["headline"] = "Shell ready for a command"

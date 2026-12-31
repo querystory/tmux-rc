@@ -1998,6 +1998,7 @@ def started_at(ticks: str) -> float:
 
 
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one
+SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
 
 
 def is_interpreter(cmd: str) -> bool:
