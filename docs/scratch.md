@@ -313,10 +313,29 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   to the pane that session runs in now: after a tmux restart the old pane ids name other
   panes, and a restored session is in a new one. tmux-rc asks
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
-  session was active when the folder appeared and mentioned its path, and writes the
-  answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
-  searched once. For a page being updated, the session asked for is the reviser's, active
-  when the `updating` mark was written; the author stays the page's owner after. The pane
+  session, active between when the folder appeared and when `meta.json` last named its
+  pane, mentioned its path: the one running in that pane while it is open, else the latest
+  started (a session given a page takes it on), never one running in another pane, which
+  only talked of it (the page's own may not be indexed yet: searched again later). And
+  only a session that wrote into the folder (a write tool, a patch, a shell command putting
+  a file there, or one of its subagents doing so) is ever its writer: one that only linked
+  to it never is. A
+  Codex session names the pane that started its app server, whatever runs there now: one
+  that is the latest started to name the page is its writer, and only a Codex session ever
+  is for an app server's pane. A session counts as active until its transcript last
+  changed, as the index lags behind a long-running one. tmux-rc writes the answer into
+  `meta.json` as `"agent_session"`, with that pane as `"agent_for_pane"`, both marked
+  generated, so it is searched for once per claim. A
+  page made by no agent says who made it as `"author"` (the digest's timer does): no
+  session that names it is credited with it. A
+  session that takes a page on names its own pane there: another pane than the author was
+  found for, the page is that session's, searched for from when `meta.json` named it (a
+  coordinator handing a page to a new session kept sending its feedback to the first). The
+  pane is the claim: a Codex session cannot hand a page to another on the same app server
+  by it, as both name that server's pane. For
+  a page being updated, the session asked for is the reviser's, active when the
+  `updating` mark was written; unless it named its own pane, the author stays the page's
+  owner after. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
