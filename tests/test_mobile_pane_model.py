@@ -513,7 +513,8 @@ function app({
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
-  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [], spins = [];
+  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [];
+  const spins = [];
   const request = async (url, { method = "GET", body } = {}) => {
     requests.push({ url, method, body }); onRequest?.();
     spins.push(nodes.send["aria-busy"]); // Send's look while it is in flight
@@ -541,7 +542,8 @@ function app({
   };
   runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
   return {
-    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements, spins,
+    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements,
+    spins,
   };
 }
 

@@ -109,7 +109,8 @@ def unlisted(repo: str, number: int, title: str | None, why: str) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "reviewers": [], "live": None, "fields": [],
+            "at": "", "head": "", "since": 0, "people": {}, "reviewers": [], "live": None,
+            "fields": [],
             "unlisted": why}
 
 

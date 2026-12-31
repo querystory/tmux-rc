@@ -1111,19 +1111,18 @@ def _read_all(root: Path, names) -> list[dict]:
     return list(filter(None, (read(root, root / n, files.get(n, [])) for n in names)))
 
 
-def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],  # noqa: PLR0913
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
             pane_of=lambda _entry: None, owner=lambda _item: None) -> list[dict]:
-    """The pages this pane's session made, newest first, linked from its overview for as
-    long as they exist: matched as the gallery's cards are (resolve), so one made before a
-    restore still finds the session in its new pane, and to the pane the viewer sends to
-    (maker, `owner` as for it), else the pane named while it stands. Every folder when the watcher holds
-    them in memory; else only those that may be its are read (makers): those naming the
-    pane, being updated (its reviser is known only in memory), or with no author saved, for
-    resolve to search, then those moved to it or whose saved author runs in it. Reading
-    every folder took seconds on a busy daemon, and an author search is never waited on: a
-    page it finds joins at the next ask. One batched lookup, which can take seconds to fail,
-    asks where every session resolve will use runs: each read page's writer as resolve takes it
-    (_writers), and the unread ones' saved authors."""
+    """The pages this pane's session made, newest first, linked from its overview for as long as
+    they exist: matched as the gallery's cards are (resolve), so one made before a restore still
+    finds the session in its new pane, and to the pane the viewer sends to (maker, `owner` as for
+    it), else the pane named while it stands. Every folder when the watcher holds them in memory;
+    else only those that may be its are read (makers): those naming the pane, being updated (its
+    reviser is known only in memory), or with no author saved, for resolve to search, then those
+    moved to it or whose saved author runs in it. Reading every folder took seconds on a busy
+    daemon, and an author search is never waited on: a page it finds joins at the next ask. One
+    batched lookup, which can take seconds to fail, asks where every session resolve will use runs:
+    each read page's writer as resolve takes it (_writers), and the unread ones' saved authors."""
     idx = _active_index(root)
     if (listed := idx and idx.try_listing()) is not None:
         listed, unread = list(listed), []
@@ -1138,7 +1137,7 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],  # 
     noted = dict(_found)
     known = _locate(sorted(({i["session_id"] or noted.get(_key(i)) for i in listed}
                             | {c["session"] for c in unread}) - {None}), pane_of)
-    moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
+    moved = {n for n, p in bound(states).items() if p == pane}  # after the scan, as resolve
     listed += _read_all(root, {c["name"] for c in unread if c["name"] in moved
                                or (known.get(c["session"]) or (None, None))[1] == pane})
     listed.sort(key=lambda i: (-i["updated"], i["name"]))

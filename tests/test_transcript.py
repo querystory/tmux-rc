@@ -6,12 +6,12 @@ import contextvars
 import fcntl
 import json
 import os
-import subprocess
-import sys
 import select
 import shlex
 import signal
 import sqlite3
+import subprocess
+import sys
 import termios
 import threading
 import time

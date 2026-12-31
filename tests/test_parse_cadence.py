@@ -2,11 +2,10 @@
 forced reparse — never on a timer. An unchanged screen must cost zero classify/parse
 calls no matter how long it sits, and a slowly-drifting screen must still re-parse on content
 alone (the parse-cadence note atop openbus/watcher.py; the ~58%-duplicate finding)."""
-from unittest.mock import ANY
-
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest.mock import ANY
 
 import pytest
 
