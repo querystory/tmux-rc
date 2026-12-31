@@ -19,7 +19,7 @@ class Node {
   after(kid) { this.insert(kid, 1); }
 }
 
-function place(page, own = null, { wide = false, drawn = true } = {}) { // own: Plan usage's account picker, once its view is drawn
+function place(page, own = null, { wide = false, drawn = true, led = false } = {}) { // own: Plan usage's account picker, once its view is drawn
   const root = new Node("root"), nodes = {};
   for (const id of ["dash-page", "find", "new-window", "heat-card", "picker", "pill"]) root.append(nodes[id] = new Node(id));
   const bar = new Node("landing-head"), view = new Node("usage-view");
@@ -27,7 +27,7 @@ function place(page, own = null, { wide = false, drawn = true } = {}) { // own: 
   if (own) view.kids[0].append(own);
   nodes["dash-page"].append(bar);
   nodes.app = { classList: { toggle: (name, on) => { nodes.app[name] = on; } } };
-  nodes["dash-page"].querySelector = () => drawn ? bar : null;
+  nodes["dash-page"].querySelector = (sel) => drawn ? bar : led && sel.includes("find-back") ? new Node("find-back") : null; // led: a view its own pill leads (Pull requests, Side by side)
   const sandbox = { page, dashboard: true, WIDE: { matches: wide }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
     $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => nodes.find }, };
   vm.runInNewContext(`${block}; placePill();`, sandbox);
@@ -58,5 +58,6 @@ test("a view's own bar is marked before the window narrows, and unmarked once it
   for (const wide of [true, false]) {
     assert.equal(place("heat", null, { wide }).app["view-bar"], true);
     assert.equal(place(null, null, { wide, drawn: false }).app["view-bar"], false);
+    assert.equal(place("prs", null, { wide, drawn: false, led: true }).app["view-bar"], true);
   }
 });

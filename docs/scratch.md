@@ -41,7 +41,9 @@ shows it as **Scratch**: a tab in the phone's tab bar, a place in the wide sideb
   overview lists, under Links, its pages still in progress and its newest one, and
   **Scratch pages** opens the gallery filtered to that pane.
 - **Filter** by typing, or tap an agent's chip; **Grid** and **List** switch between full
-  cards and compact rows.
+  cards and compact rows. On a narrow touch screen (a phone held upright) the grid shows two cards across or, pinched in, three:
+  thumbnail, title and any failed publish (two across adds the age); pinch out to one, or
+  switch to List, for the full card with its chips and published link.
 - **Select** (on a phone, press and hold a card), then **Archive**. An archived folder
   moves to the **Archived** shelf, where it is restored or deleted for good; its link keeps
   working, because links sit in chats and notes and a 404 there would make archiving feel

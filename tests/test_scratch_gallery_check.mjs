@@ -9,16 +9,33 @@ const start = html.indexOf('addEventListener("message"'); // the app's messages
 const listen = html.slice(start, html.indexOf("\n// ", start));
 
 // The gallery's check and reload, with its asks, reloads and clock to drive and read.
-const gallery = () => {
+const gallery = (spread = 0) => { // spread: a pinch under way
   const g = { asks: [], now: 1e6, reloads: 0 };
   class Image { constructor() { g.asks.push(this); } }
   const location = { reload: () => g.reloads++ }, parent = {};
-  [g.check, g.reload] = new Function("Image", "Date", "document", "location", "box", "root", "archived", `${source}; return [check, reload];`)(
-    Image, { now: () => g.now }, { visibilityState: "visible" }, location, { value: "" }, { classList: { contains: () => false } }, false);
-  new Function("addEventListener", "parent", "reload", "location", `let busy; ${listen}`)((_, f) => { g.message = f; }, parent, g.reload, location);
+  [g.check, g.reload, g.later] = new Function("Image", "Date", "document", "location", "box", "root", "archived", "spread", `let later = false; ${source}; return [check, reload, () => later];`)(
+    Image, { now: () => g.now }, { visibilityState: "visible" }, location, { value: "" }, { classList: { contains: () => false } }, false, spread);
+  new Function("addEventListener", "parent", "reload", "location", "spread", `let busy, later; ${listen}`)((_, f) => { g.message = f; }, parent, g.reload, location, spread);
   g.appReload = () => g.message({ source: parent, data: { reload: true } });
   return g;
 };
+
+test("a change found mid-pinch, or the app's reload asked then, waits for the pinch to end", () => {
+  const g = gallery(140);
+  g.check(); g.asks[0].onload();
+  assert.deepEqual([g.reloads, g.later()], [0, true]); // queued: the pinch's end reloads
+  g.appReload();
+  assert.equal(g.reloads, 0);
+});
+
+test("the queued reload runs once, though the two fingers lift apart", () => {
+  const ends = html.slice(html.indexOf('for (const type of ["touchend"'), html.indexOf("back.onclick"));
+  const heard = {}, at = { reloads: 0 };
+  new Function("document", "reload", "move", `let spread = 140, later = true; ${ends}`)(
+    { addEventListener: (type, f) => { heard[type] = f; }, removeEventListener: () => {} }, () => at.reloads++, null);
+  heard.touchend({ touches: [{}] }); heard.touchend({ touches: [] });
+  assert.equal(at.reloads, 1);
+});
 
 test("one check at a time, given up on after a minute, whose late answer still reloads, once", () => {
   const g = gallery(), { asks } = g;

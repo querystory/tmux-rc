@@ -348,7 +348,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
-const sideBySide = setupSideBySide({ row: $("compare-nav"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
+const sideBySide = setupSideBySide({ row: $("compare-nav"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), close: () => closePage(), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
@@ -432,6 +432,10 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
 const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
+// A phone's view whose head only named it (Pull requests, Old sessions, Scratch's frame) shows none
+// (style.css): its filter pill leads with the Back the head had, as the Sessions pill leads with ☰.
+for (const bar of [prs.card, stale.card].map((c) => c.querySelector(".find-bar")))
+  bar.prepend(Object.assign(document.createElement("button"), { type: "button", className: "icon-button find-back", ariaLabel: "Back", title: "Back", innerHTML: licon("back", 18), onclick: closePage }));
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
 // sort, which are not filters; focus goes to the search box, else (a phone's dashboard or
@@ -1016,9 +1020,9 @@ detailCard($("graph-card"), "Fleet", "", () => openPage("graph"));
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
-let scratchView = stored("tmuxrc-scratch-view", "grid");
+let scratchView = stored("tmuxrc-scratch-view", "grid"), scratchAcross = +stored("tmuxrc-scratch-across", 2) || 2; // and its phone grid's cards across, which a pinch sets (1 to 3)
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, across: scratchAcross, phone: !WIDE.matches, online: online(), light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
 // birth }): it hears, now and on each state, which of those panes moved on since (pageMoved) and which are snoozed, and no more.
@@ -1033,7 +1037,7 @@ const tellMoved = () => {
 // in progress links the pane making it) may open a pane, with a draft for its composer, or ask to send or snooze (below), and nothing else: its origin is opaque,
 // so the placeholder can't be told from another page, and a pane opened is only navigation.
 addEventListener("message", (e) => {
-  const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
+  const { pane, view, across, back, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
   if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadOrHold("page"); // an updating page or a placeholder (viewerFrame)
@@ -1054,6 +1058,8 @@ addEventListener("message", (e) => {
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
+  if ([1, 2, 3].includes(across)) { scratchAcross = across; store("tmuxrc-scratch-across", across); }
+  if (back) closePage();
   if (href) viewScratch(href, title);
   if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
 });
@@ -1504,6 +1510,9 @@ function drawPage(moved = false) {
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
+  const named = !wide && dashboard && !page; // a phone's Dashboard: its pill names the view, as a card's view does (style.css)
+  $("brand").classList.toggle("view-name", named); $("brand").lastChild.textContent = named ? "Dashboard" : "tmux-rc";
+  $("brand").ariaLabel = named ? "Dashboard" : "tmux-rc sessions"; if (named) $("brand").removeAttribute("href"); else $("brand").setAttribute("href", "/m"); // the name, not a link
   // A phone's title heads the overview and scrolls off under the bar, as Gmail's subject does;
   // its terminal has no overview, so the bar carries the title and its line, as a wide header does.
   const head = $("pane-title").parentElement, headTo = wide || view === "terminal" ? $("heading") : $("overview");
@@ -2289,7 +2298,7 @@ async function pollState(signal) {
       restoreDrafts(); pruneDrafts();
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
-      $("app").classList.toggle("online", !data.stale && !stalled);
+      setOnline(!data.stale && !stalled);
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
@@ -2304,7 +2313,7 @@ async function pollState(signal) {
     } catch {
       if (signal.aborted) return;
       version = null;
-      text($("connection"), "Offline"); $("app").classList.remove("online");
+      text($("connection"), "Offline"); setOnline(false);
       await pause(1500, signal);
     }
   }
@@ -2390,6 +2399,7 @@ function updateComposer() {
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
 }
 const online = () => $("app").classList.contains("online");
+const setOnline = (on) => { if (on !== online()) { $("app").classList.toggle("online", on); scratchFrame.contentWindow?.postMessage({ online: on }, "*"); } }; // the gallery's Back wears the dot too
 // Why the open pane's Send can't go now ("" when it can), from live state: the submit asks
 // again rather than trusting the button's last look.
 function sendWhy() {
@@ -3011,7 +3021,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
   });
 }
 // Crossing the breakpoint changes which form a panel takes (sheet or docked): close it.
-WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
+WIDE.addEventListener?.("change", () => { [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()); tellScratch(); }); // the gallery's Back is a phone's
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); holdView(() => $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`), true); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
 $("tail").onclick = () => { toTail(); wheelHome(active); };
@@ -3475,7 +3485,7 @@ function placeChrome() {
 // head holds that pick's button instead, the one funnel there, and wide it sits by the range.
 function placePill() {
   const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard;
-  $("app").classList.toggle("view-bar", !!viewHead); // set wide too: style.css's media query picks the phone, with no lag on a resize
+  $("app").classList.toggle("view-bar", !!$("dash-page").querySelector(":scope > :is(.landing-head, .sbs-card), .find-back")); // set wide too: style.css's media query picks the phone, with no lag on a resize
   const own = page === "usage" && (usageView._filter ||= usageView.querySelector(".uv-filter")), to = own && (bar || usageView.firstChild);
   if (own && own.parentElement !== to) to.append(own); // held by the view: another view drops the head it sat in
   const head = !own && CARDS[page] && bar;
