@@ -34,6 +34,7 @@ LIVE = {
 @pytest.fixture(autouse=True)
 def _fresh_resumes(monkeypatch):
     monkeypatch.setattr(L, "_resumed", {})
+    monkeypatch.setattr(L, "starting", {})
     monkeypatch.setattr(L, "_resume_lock", asyncio.Lock())  # each test runs its own loop
     # Every registered process runs under the stubbed pane pid (conftest's 1234).
     monkeypatch.setattr(tmux, "ancestors", lambda pid: [pid, 1234])
@@ -112,6 +113,64 @@ def test_a_claude_resume_runs_on_the_account_its_transcript_is_under(history, mo
         sessions["live-1"] = {**LIVE, "source": f"{config}/projects/-repo/live-1.jsonl"}
         assert _call("resume_session", {"session_id": "live-1"})[1]["status"] == "opened"
         assert opened[0][2] == ["env", *pin, "claude", "--resume", "live-1"]
+
+
+def test_a_resume_with_no_chat_opens_the_window_and_tells_nobody(history):
+    # The scratch viewer's Resume: the same checks and launch, with no socket to show it on.
+    sessions, opened = history
+    sessions["live-1"] = LIVE
+    assert _run(L.resume("live-1", _Watcher(), {}))["status"] == "opened"
+    assert _run(L.resume("live-1", _Watcher(), {}))["status"] == "already_running"
+    assert len(opened) == 1
+
+
+def test_a_resumed_session_is_starting_until_its_agent_is_at_its_prompt(history, monkeypatch):
+    # Whoever opened it: Scratch holds a page's messages back until then (GET .../pane). It is
+    # marked before the window opens, and a window that never opened leaves no mark.
+    sessions, opened = history
+    sessions["live-1"] = LIVE
+    marked, watcher = [], _Watcher()
+    watcher.states = [{"pane_id": "%40", "birth": "9", "tool": "claude", "activity": "idle"}]
+
+    def new_window(*a):
+        marked.append("live-1" in L.starting)
+        opened.append(a)
+        return "%40"
+
+    async def go():
+        assert (await L.resume("live-1", watcher, {}))["status"] == "opened"
+        up = L.starting["live-1"]
+        await asyncio.sleep(0.1)
+        assert not up.is_set()  # an earlier occupant of that id was at its prompt, not this one
+        watcher.states[0]["birth"] = tmux.pane_pid("%40")
+        await asyncio.wait_for(up.wait(), 5)
+    monkeypatch.setattr(tmux, "new_window", new_window)
+    monkeypatch.setattr(tmux, "pane_dead", lambda _pane: False)
+    _run(go())
+    assert marked == [True]
+    assert L.starting == {}
+
+    def fails(*_a):
+        raise RuntimeError("no server")
+    L._resumed.clear()
+    monkeypatch.setattr(tmux, "new_window", fails)
+    assert _run(L.resume("live-1", watcher, {}))["status"] == "error"
+    assert L.starting == {}
+
+
+def test_a_starting_agent_outlasts_a_tmux_too_slow_to_answer(monkeypatch):
+    # An unanswered pid may be a slow tmux: the hold ends on three running, not one.
+    answers, slept, real = iter([None, "5", None, None, None]), [], asyncio.sleep
+
+    async def sleep(_s):
+        slept.append(1)
+        await real(0)
+    monkeypatch.setattr(tmux, "pane_pid", lambda _pane: next(answers))
+    monkeypatch.setattr(tmux, "pane_dead", lambda _pane: False)
+    monkeypatch.setattr(L.restore.asyncio, "sleep", sleep)
+    L.starting["s"] = up = asyncio.Event()
+    _run(L._settle("s", up, type("W", (), {"states": []})(), "%40", "5"))
+    assert (len(slept), up.is_set(), "s" in L.starting) == (4, True, False)
 
 
 @pytest.mark.parametrize("consent", ["approved", None])
