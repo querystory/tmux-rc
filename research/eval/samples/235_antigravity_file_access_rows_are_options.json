@@ -1,0 +1,16 @@
+{
+  "description": "Invented Antigravity CLI 'File access' picker asking to read a repository's .git folder, its rows '> 1. Yes, allow access' / '2. No, deny access'. The phone card showed the menu's own rows again as question.items ('1. Yes…', '2. No…') beside its buttons. The menu's rows are its options, one tap each, never items.",
+  "current_command": "agy",
+  "capture": "\u001e[visible screen]\u001f\n      ▄▀▀▄        Antigravity CLI 1.6.5\n     ▀▀▀▀▀▀       Google AI Pro\n    ▀▀▀▀▀▀▀▀      Gemini Neon (High)\n   ▄▀▀    ▀▀▄     ~/src/birdcount\n  ▄▀▀      ▀▀▄\n────────────────────────────────────────────────────────────\n> Can you check the spring survey totals against the field sheets?\n○ Thought for 14.8s (Comparing the survey CSV with the scanned sheets...)\n● Ran (ls -la && git status -sb && git log -n 3 --oneline)\n● Explored 2 files, 1 search (.git, survey.toml)\n● Ran 2 commands (+1 · python3 tally.py --season spring) (ctrl+o to expand)\nFile access\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\nRead: /home/dev/src/birdcount/.git\nAllow access to this file?\n> 1. Yes, allow access\n  2. No, deny access\n  ↑/↓ Navigate\nesc to cancel                                                                                auto · Gemini Neon · high\n",
+  "expected": {
+    "tool": "antigravity",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "menu",
+      "items": null
+    },
+    "headline": "Asking to read the birdcount repository's .git folder"
+  }
+}

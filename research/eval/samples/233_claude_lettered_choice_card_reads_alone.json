@@ -1,0 +1,18 @@
+{
+  "description": "Synthetic: a finished auto-mode turn lays out two mock-ups, 'A: tap a zone to open it' and 'B: list first', runs the tests, and closes in a new message, in the viewport with the mock-ups above it, on 'Should I build A? You can answer here or tap Build A or Build B on the page:' with the page's link. The phone card had shown 'Should I build A or B?' over 'Build A' / 'Build B' buttons, copied off the page's buttons, with nothing on the card saying what A and B are (the rows are off the viewport, so no items). The card's heading (ask) names the mock-ups themselves, so A and B read as the tap-a-zone and list-first pages; the buttons may keep the agent's own 'Build A' / 'Build B'.",
+  "current_command": "claude",
+  "capture": "❯ show me which beds the sprinkler budget goes to, per bed\n\n  Read 6 files, ran 2 shell commands\n\n● Both versions are ready to try, and I'd build A. Both use the real Water page with made-up beds:\n  https://scratch.example.org/watering-mock/\n\n  A: tap a zone to open it\n  - Tapping North opens its breakdown under the chart: a stacked chart by bed, then a ranked list.\n  - The stacked chart lines up with the flow chart above it, so you can see which bed drew water during a spike.\n\n  B: list first\n  - The page opens on the ranked beds, with no tap needed. Each has a share bar and a small trend.\n  - It's quicker for \"who is it right now\", but on a phone it pushes the flow charts below the first screen.\n\n  Why A: only A shows beds stacked over time.\n\n● Bash(pytest tests/test_bed_share.py -v)\n  ⎿  test_bed_share_001 PASSED\n  ⎿  test_bed_share_002 PASSED\n  ⎿  test_bed_share_003 PASSED\n  ⎿  test_bed_share_004 PASSED\n  ⎿  test_bed_share_005 PASSED\n  ⎿  test_bed_share_006 PASSED\n  ⎿  test_bed_share_007 PASSED\n  ⎿  test_bed_share_008 PASSED\n  ⎿  test_bed_share_009 PASSED\n  ⎿  test_bed_share_010 PASSED\n  ⎿  test_bed_share_011 PASSED\n  ⎿  test_bed_share_012 PASSED\n  ⎿  test_bed_share_013 PASSED\n  ⎿  test_bed_share_014 PASSED\n  ⎿  test_bed_share_015 PASSED\n  ⎿  test_bed_share_016 PASSED\n  ⎿  test_bed_share_017 PASSED\n  ⎿  test_bed_share_018 PASSED\n  ⎿  test_bed_share_019 PASSED\n  ⎿  test_bed_share_020 PASSED\n\u001e[visible screen]\u001f\n  ⎿  test_bed_share_021 PASSED\n  ⎿  test_bed_share_022 PASSED\n  ⎿  test_bed_share_023 PASSED\n  ⎿  test_bed_share_024 PASSED\n  ⎿  test_bed_share_025 PASSED\n  ⎿  test_bed_share_026 PASSED\n  ⎿  test_bed_share_027 PASSED\n  ⎿  test_bed_share_028 PASSED\n  ⎿  test_bed_share_029 PASSED\n  ⎿  test_bed_share_030 PASSED\n  ⎿  test_bed_share_031 PASSED\n  ⎿  test_bed_share_032 PASSED\n  ⎿  test_bed_share_033 PASSED\n  ⎿  test_bed_share_034 PASSED\n  ⎿  test_bed_share_035 PASSED\n  ⎿  test_bed_share_036 PASSED\n  ⎿  test_bed_share_037 PASSED\n  ⎿  test_bed_share_038 PASSED\n  ⎿  test_bed_share_039 PASSED\n  ⎿  test_bed_share_040 PASSED\n\n● All 40 share tests pass on both mock-ups.\n\n  Should I build A? You can answer here or tap Build A or Build B on the page:\n  https://scratch.example.org/watering-mock/\n\n✻ Brewed for 37m 31s · done 9:58 AM\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/garden-planner on main | Opus 5.5 | 14% ctx | $11.20\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "shown_includes": [
+        "tap",
+        "list"
+      ]
+    },
+    "headline": "Asking whether to build the tap-a-zone watering breakdown (A) or the list-first page (B)"
+  }
+}
