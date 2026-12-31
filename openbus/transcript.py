@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import string
 import sys
 import threading
 import time
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import plan_usage, tmux
-from .classify import _host_tool, _programs
+from .classify import _QUALIFIED_PR_RE, _host_tool, _programs
 from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .tmux import Pane
 
@@ -395,6 +396,146 @@ def _codex_file(pane: Pane, text: str) -> Path | None:
 def latest(rollout: Path, thread: str) -> Path:
     """Where a Codex thread goes on: resumed, it continues in a new rollout."""
     return _codex_rollout(rollout.parents[4], thread) or rollout
+
+
+# (transcript, number) -> (file identity, bytes read, how they name it)
+_named: dict[tuple[Path, int], tuple[int, int, frozenset[str]]] = {}
+_named_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
+_WORD = frozenset(string.ascii_letters + string.digits + "_-")
+_BLOB = string.ascii_letters + string.digits + "+/=_-"  # an image's or a signature's encoding
+# A first look reads a transcript's last _RECORDS records: the screen the model named a number
+# from holds only the conversation's latest turns, so its own words are there; one long
+# session's whole transcript ran to 819 MB, and reading it per link froze the daemon. Records,
+# not bytes, so a screenshot after the PR leaves it in reach; no check reads past _CAP.
+_RECORDS, _CAP = 500, 1 << 23
+
+
+def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
+    """Whether the recent conversation of `session`, a Claude or Codex one, names `repo`'s PR
+    `number`, its subagents' included (a background agent writes only there), newest file first:
+    with that repository, or as a bare number no other repository is written with (a "#4"
+    beside another repo's PR 4 link is that one's). None when it can't tell (unreadable, or
+    more than _CAP to read). An agent's status line is never written there, so a number only
+    that shows is nowhere in it."""
+    claude = _home(pane, "claude") / "projects"
+    codex, rollout = _home(pane, "codex"), f"rollout-*-{session}*.jsonl"
+    files = sorted([*claude.glob(f"*/{session}.jsonl"),
+                    *claude.glob(f"*/{session}/subagents/**/*.jsonl"),
+                    *(codex / "sessions").glob(f"*/*/*/{rollout}"),
+                    *(codex / "archived_sessions").glob(rollout)],
+                   key=lambda p: _stamp(p)[0], reverse=True)
+    names, unread, left = set(), False, _CAP
+    for path in files:
+        found, used = _names(path, number, repo.lower(), left)
+        if found is not None and repo.lower() in found:
+            return True
+        names, unread, left = names | (found or set()), unread or found is None, left - used
+    return None if unread or not files else names == {""}
+
+
+def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str] | None, int]:
+    """How the file's records name `number`: "" for standing alone, and each repository it is
+    written with (a PR link, "owner/name#N"), stopping once that is `repo`; and the bytes read,
+    never past `cap`. A first look takes the last _RECORDS records, the next goes on where it
+    ended, so each record is read once. None when it can't tell: unreadable, a record with the
+    number not yet whole, records out of reach, or ones skipped for good ("?": broken, or
+    over _CAP alone)."""
+    want, esc, short = str(number).encode(), b"\\u001b", False  # a colour can split a number
+    try:
+        with path.open("rb") as f:
+            ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
+            seen, pos, names, tried = _named.get((path, number), (None, 0, None, 0))
+            if names is None and (seen, pos) == (ino, size) and cap <= tried:  # as cut before
+                return None, 0
+            if names is None or seen != ino or size < pos:  # first, or replaced (copied over)
+                pos, data, short, used = _tail(f, size, cap)
+                names, unsure = frozenset(), short  # cut short: only this repo's link decides
+            else:
+                f.seek(pos)
+                used = len(data := f.read(max(cap, 0)))
+                unsure = pos + used < size  # the rest waits for the next look
+    except OSError:
+        return None, 0
+    *lines, rest = data.split(b"\n")
+    for line in lines:
+        pos += len(line) + 1
+        if want in line or esc in line:
+            try:
+                text = tmux._ANSI.sub("", "\n".join(_strings(json.loads(line))))  # noqa: SLF001
+            except (ValueError, RecursionError):  # broken, or a piece of one skipped
+                names |= {"?"} if want in line else set()  # with the number: never told
+                continue
+            if _alone(text, want.decode()):
+                names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
+                                if int(m[3]) == number and _ends(text, m.end())
+                                and not m[0].endswith(f"/issues/{m[3]}"))}
+                if repo in names:
+                    break
+    else:
+        unsure |= bool(rest)  # a record still being written could be anything
+        if not lines and len(rest) == _CAP:
+            pos, names = pos + _CAP, names | {"?"}  # a record over _CAP alone is skipped
+    with _named_lock:
+        _named.pop((path, number), None)  # to the end: the one looked for longest ago goes first
+        if len(_named) >= 1024:
+            del _named[next(iter(_named))]
+        # A cut-short look is redone in full once the file changes.
+        _named[path, number] = (ino, size, None, cap) if short else (ino, pos, names, 0)
+    return None if (unsure or "?" in names) and repo not in names else names, used
+
+
+def _tail(f, size: int, cap: int) -> tuple[int, bytes, bool, int]:
+    """Where the file's last _RECORDS records start, and their bytes, read from the end but no
+    more than `cap`; whether they were cut short (by the cap, or the file shrinking), keeping
+    the whole records read; and the bytes read."""
+    buf, lines = b"", 0
+    while len(buf) < min(size, cap) and lines <= _RECORDS:
+        step = min(min(size, cap) - len(buf), 1 << 20)
+        f.seek(size - len(buf) - step)
+        if len(block := f.read(step)) < step:
+            return 0, b"", True, len(buf) + len(block)
+        buf, lines = block + buf, lines + block.count(b"\n")
+    end = len(buf) - 1  # before the last record's own line break
+    for _ in range(_RECORDS):
+        if (end := buf.rfind(b"\n", 0, end)) < 0:
+            break
+    if end < 0 and len(buf) < size:
+        end = buf.find(b"\n")  # cut short: from the first whole record
+        return size - len(buf) + end + 1, buf[end + 1:] if end >= 0 else b"", True, len(buf)
+    return (size - len(buf) + end + 1 if end >= 0 else 0), buf[end + 1:], False, len(buf)
+
+
+def _strings(value) -> list[str]:
+    """A record's words: every string in it but a long encoded blob (an image, a signature)."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) and ";base64," not in value[:64] and (
+        len(value) < 256 or value.strip(_BLOB)) else []
+
+
+def _alone(text: str, number: str) -> bool:
+    """Whether the number stands by itself: not part of a longer one, an id, a hash, a date
+    (with dashes or slashes) or a time."""
+    at = text.find(number)
+    while at >= 0:
+        before = text[max(0, at - 2):at]
+        end = at + len(number)
+        if ((_ends(text, end) or (before[-1:] == "#" and text[end:end + 1] == "/"))
+                and not (before[-1:] and (before[-1] in _WORD or before[-1].isdigit()))
+                and not (before[-1:] in (".", ":", "/") and before[:1].isdigit())
+                and not text.endswith("/issues/", 0, at)):  # an issue, not a PR
+            return True
+        at = text.find(number, at + 1)
+    return False
+
+
+def _ends(text: str, at: int) -> bool:
+    """Whether a number ends at `at`: no word goes on, nor a version, time or date part."""
+    after = text[at:at + 2]
+    return not ((after[:1] and (after[0] in _WORD or after[0].isdigit()))
+                or (after[:1] in (".", ":", "/") and after[1:].isdigit()))
 
 
 def _text(blocks) -> str | None:

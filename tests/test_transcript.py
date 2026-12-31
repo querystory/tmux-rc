@@ -17,6 +17,7 @@ from openbus import plan_usage, transcript
 from openbus.tmux import Pane
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+GARDEN = "example-org/garden"
 
 
 def _write(path, entries, junk=""):
@@ -226,6 +227,162 @@ def test_codex_model_from_its_latest_turn_context(homes, monkeypatch):
                   context("gpt-6.1-sol")])
     assert transcript.model(_pane("7"), status) == "gpt-6.1-sol"  # Codex shows its id as is
     assert transcript.turn_live(_pane("7"), status) is True  # one read serves both
+
+
+def _line(text):
+    return json.dumps({"type": "user", "message": {"content": text}}, separators=(",", ":")) + "\n"
+
+
+def test_a_number_counts_only_where_the_conversation_names_it(homes):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    pane = _pane("7")
+    assert transcript.mentions(pane, SID, 418, GARDEN) is None  # no transcript: can't tell
+    path.parent.mkdir(parents=True)
+    for text in ("commit 9f418ac", "41800 rows", "port 1418", "v0.418", "418.5 ms", "bed_418",
+                 "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418", "12/418",
+                 "example-org/garden#418.2", "\uff14418", "https://github.com/acme/x/issues/418",
+                 "\u201c9418\u201d", "u201c418"):
+        path.unlink(missing_ok=True)  # each a file of its own: none is read from an offset
+        transcript._named.clear()
+        path.write_text(_line(text))
+        assert transcript.mentions(pane, SID, 418, GARDEN) is False, text
+    path.write_text('{"usage":{"input_tokens":418,"output_tokens": 418}}\n')
+    transcript._named.clear()
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+    path.write_text('{"timestamp":"2026-10-09T23:18:40.000Z"}\n')
+    assert [transcript.mentions(pane, SID, n, GARDEN) for n in (18, 23)] == [False, False]
+    path.unlink()
+    transcript._named.clear()
+    path.write_text(_line("4180 rows, 12/418/2026, x/issues/418 " * 100_000))  # costs its length
+    started = time.monotonic()
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+    assert time.monotonic() - started < 10
+    for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
+                 "Review PR \u201c418\u201d", "PR \x1b[1m418\x1b[0m", 'data: {"result": "PR 418"}',
+                 "https://github.com/example-org/garden/pull/418", '{"number":418}',
+                 '[{"number":418,"url":"https://github.com/example-org/garden/pull/418"}'
+                 + "," * 300, "#418/419"):
+        transcript._named.clear()
+        path.write_text(_line(text))
+        assert transcript.mentions(pane, SID, 418, GARDEN) is True, text
+    transcript._named.clear()
+    path.write_text(_line("plan the beds"))  # the work went to a background subagent
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+    (sub := path.with_suffix("") / "subagents/workflows/w/agent-1.jsonl").parent.mkdir(parents=True)
+    sub.write_text(_line("opened PR 418"))  # a workflow's worker, a level down
+    assert transcript.mentions(pane, SID, 418, GARDEN) is True
+
+
+def test_a_number_another_repository_is_named_with_is_that_ones(homes):
+    """A bare "#4" counts for this repository's PR 4 unless the conversation writes 4 with
+    another repository (its link or owner/name#4), and then only where it writes this one's."""
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    path.parent.mkdir(parents=True)
+    pane = _pane("7")
+    for lines, told in (
+            (["review the seed-swap PR #4", "https://github.com/example-org/seed-swap/pull/4"],
+             False),
+            (["merged example-org/seed-swap#4", "now fix #4"], False),
+            (["review #4", "branch example-org/seed-swap#4-backup"], True),
+            (["review #4", "example-org/seed-swap#4.2 is out"], True),
+            (["review #4", "https://github.com/example-org/seed-swap/issues/4"], True),
+            (["#4", "https://github.com/example-org/issues/pull/4"], False),
+            (["review #4 next", "opened PR #4"], True),
+            (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
+            (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),
+            (["see \u201chttps://github.com/example-org/seed-swap/pull/4\u201d", "#4"], False),
+            (["\x1b[34mhttps://github.com/example-org/seed-swap/pull/4\x1b[0m", "#4"], False),
+            (["https://github.com/example-org/garden/pull/4/files", "and seed-swap#4"], True)):
+        transcript._named.clear()
+        path.write_text("".join(map(_line, lines)))
+        assert transcript.mentions(pane, SID, 4, GARDEN) is told, lines
+
+
+def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeypatch):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    pane, read = _pane("7"), []
+    strings = transcript._strings
+    monkeypatch.setattr(transcript, "_strings",  # each record, not its parts
+                        lambda v: (read.append(v) if "message" in v else None) or strings(v))
+    path.parent.mkdir(parents=True)
+    path.write_text(_line("plan PR 4180"))
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+    assert len(read) == 1  # unchanged: nothing read twice
+    with path.open("a") as f:
+        f.write(_line("fix PR 418")[:-4])  # a line still being written: can't tell yet
+    assert transcript.mentions(pane, SID, 418, GARDEN) is None
+    with path.open("a") as f:
+        f.write(_line("fix PR 418")[-4:])
+    assert transcript.mentions(pane, SID, 418, GARDEN) is True
+    assert len(read) == 2
+    (other := path.with_name("other")).write_text(_line("x" * 200))
+    other.replace(path)  # another file in its place, then one that is shorter
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+    path.write_text(_line("PR 418"))
+    assert transcript.mentions(pane, SID, 418, GARDEN) is True
+    path.write_text('{"text": "PR 418"\n')  # a broken record: can't tell, and never will
+    transcript._named.clear()
+    assert [transcript.mentions(pane, SID, 418, GARDEN) for _ in "ab"] == [None, None]
+    transcript._named.clear()
+    path.write_text(_line("grep: 4\x1b[31m18\x1b[0m"))  # a colour splits the number
+    assert transcript.mentions(pane, SID, 418, GARDEN) is True
+
+
+def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(_line("fix PR 418") + _line("iVBO+418/" + "A" * 300)
+                    + _line("data:image/png;base64,+418+" + "A" * 300) + _line(f"and {GARDEN}#7"))
+    monkeypatch.setattr(transcript, "_RECORDS", 3)  # a screenshot is one, and no words
+    assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
+    assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
+    cap = transcript._CAP
+    monkeypatch.setattr(transcript, "_CAP", 200)  # the screenshot alone is past the cap
+    transcript._named.clear()
+    assert [transcript.mentions(_pane("7"), SID, 418, GARDEN) for _ in "ab"] == [None, None]
+    assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True  # whole past the cut
+    monkeypatch.setattr(transcript, "_CAP", cap)
+    transcript._named.clear()
+    old = path.with_suffix("") / "subagents/agent-a.jsonl"
+    old.parent.mkdir(parents=True)
+    old.write_text(_line("PR 9"))
+    os.utime(old, (1, 1))
+    new = old.with_name("agent-b.jsonl")
+    new.write_text(_line("plan the beds"))
+    assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is True  # every subagent's
+    transcript._named.clear()  # one check reads _CAP across them, newest first, then can't tell
+    monkeypatch.setattr(transcript, "_CAP", path.stat().st_size + new.stat().st_size)
+    assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is None
+    assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
+
+
+def test_a_full_memory_of_missing_numbers_drops_only_the_oldest(homes, monkeypatch):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(_line("plan the beds"))
+    monkeypatch.setattr(transcript, "_named",
+                        {(path, n): (0, 0, frozenset(), 0) for n in range(1, 1025)})
+    for number in (1, 5000):  # one already held, then a new one
+        assert transcript.mentions(_pane("7"), SID, number, GARDEN) is False
+    assert len(transcript._named) == 1024
+    assert [(path, n) in transcript._named for n in (1, 2, 3, 5000)] == [True, False, True, True]
+
+
+def test_a_resumed_codex_threads_earlier_file_counts(homes):
+    day = homes / "codex/sessions/2026/10/09"
+    day.mkdir(parents=True)
+    (day / f"rollout-2026-10-09T09-00-00-{SID}.jsonl").write_text(_line("address PR 418"))
+    (day / f"rollout-2026-10-09T11-00-00-{SID}_2.jsonl").write_text(_line("go on"))
+    assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is True
+    assert transcript.mentions(_pane("7"), SID, 419, GARDEN) is False
+
+
+def test_an_archived_codex_thread_counts(homes):
+    (archive := homes / "codex/archived_sessions").mkdir(parents=True)
+    (archive / f"rollout-2026-10-09T09-00-00-{SID}.jsonl").write_text(_line("address PR 418"))
+    assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is True
+    assert transcript.mentions(_pane("7"), SID, 419, GARDEN) is False
 
 
 def test_codex_rollout_index_scans_only_today_on_new_session(tmp_path, monkeypatch):

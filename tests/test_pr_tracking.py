@@ -770,3 +770,111 @@ def test_both_reads_tie_a_codex_pr_to_the_thread_on_their_screen(monkeypatch, re
     else:
         w._maybe_bootstrap([_Pane()])
     assert _numbers(w._prs["%1"]) == [(1, sid)]
+
+
+SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+PR = {"repo": "example-org/example-app", "number": 418}
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """A Claude session in the pane, and what is said in it (None: nothing yet)."""
+    path = tmp_path / f"claude/projects/-x/{SID}.jsonl"
+    path.parent.mkdir(parents=True)
+
+    def say(text):
+        with path.open("a") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": text}}) + "\n")
+
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: {
+        "sessionId": SID, "transcript": path if path.exists() else None})
+    return say
+
+
+def test_the_folders_pr_is_no_work_of_a_new_session_until_its_conversation_names_it(claude):
+    w = Watcher(None)
+    w._accumulate_prs("%1", [PR], _Pane())
+    assert "%1" not in w._prs or not w._prs["%1"]  # the status line's, nothing said yet
+    claude("which seeds need cold?")
+    w._accumulate_prs("%1", [PR, {**PR, "number": 7}], _Pane())
+    assert not w._prs["%1"]
+    claude("now address the review on #418")
+    w._accumulate_prs("%1", [PR], _Pane())
+    assert _numbers(w._prs["%1"]) == [(418, SID)]
+
+
+def test_a_new_session_does_not_take_over_the_last_ones_pr(claude):
+    w = Watcher(None)
+    w._prs["%1"] = [{**PR, "session": "the last one"}]
+    claude("which seeds need cold?")
+    w._accumulate_prs("%1", [PR], _Pane())
+    assert _numbers(w._prs["%1"]) == [(418, "the last one")]
+
+
+def test_a_transcript_is_read_once_for_a_link_and_one_that_cant_be_read_links_as_ever(
+        claude, monkeypatch):
+    w, asked = Watcher(None), []
+    claude("hi")
+    for told, reads in ((True, 1), (None, 3)):
+        monkeypatch.setattr(W.transcript, "mentions", lambda *a, told=told: asked.append(a) or told)
+        w._prs.clear()
+        for _ in range(3):
+            w._accumulate_prs("%1", [PR], _Pane())
+        assert _numbers(w._prs["%1"]) == [(418, SID)]
+        assert len(asked) == reads
+        asked.clear()
+
+
+def test_a_link_no_transcript_could_tell_goes_once_one_can(claude, monkeypatch):
+    w, told = Watcher(None), None
+    claude("hi")
+    monkeypatch.setattr(W.transcript, "mentions", lambda *_: told)
+    w._prs["%1"] = [{**PR, "number": 7, "session": "the last one"}]
+    w._accumulate_prs("%1", [PR], _Pane())
+    assert _numbers(w._prs["%1"]) == [(7, "the last one"), (418, SID)]
+    told = False
+    w._accumulate_prs("%1", [PR, {**PR, "number": 7}], _Pane())
+    assert _numbers(w._prs["%1"]) == [(7, "the last one")]
+
+
+def test_a_restart_reads_no_transcript_and_a_stored_wrong_link_goes_when_reported(
+        claude, monkeypatch):
+    claude("review PR 7")
+    stored = [{**PR, "session": SID}, {**PR, "number": 7, "session": SID}, {**PR, "number": 8}]
+    w = Watcher(None, use_llm=False)
+    w._server, w._birth["%1"] = "s", "100"
+    w._checkpoints = {W.pane_key("s", "%1", "100"): {
+        "fp": "old", "idle_since": None, "card": {"prs": stored, "events": []}}}
+    mentions = W.transcript.mentions
+    monkeypatch.setattr(W.transcript, "mentions", lambda *a: pytest.fail("read at restart"))
+    w._restore(_Pane(), "new", 1000.0)
+    assert w._prs["%1"] == stored
+    monkeypatch.setattr(W.transcript, "mentions", mentions)
+    w._checkpointed["%1"] = None  # as a restored card leaves it
+    w._accumulate_prs("%1", [PR, {**PR, "number": 7}], _Pane())  # 418: the status line's
+    assert _numbers(w._prs["%1"]) == [(8, None), (7, SID)]
+    assert "%1" not in w._checkpointed  # so the corrected set is stored
+
+
+@pytest.mark.parametrize("told", ["moved first", False, None])
+def test_a_moved_sessions_pr_outlives_a_transcript_that_leaves_it_out(claude, monkeypatch, told):
+    claude("a conversation cut short on its way to another agent")
+    w = Watcher(None, use_llm=False)
+    w._prs["%1"] = [{**PR, "session": "old", "named": True}]
+    if told == "moved first":
+        w.carry_prs("%1", "old", "%7", SID)
+    else:
+        monkeypatch.setattr(W.transcript, "mentions",
+                            lambda *_: w.carry_prs("%1", "old", "%7", SID) or told)
+    w._accumulate_prs("%7", [PR], _Pane())
+    assert _numbers(w._prs["%7"]) == [(418, SID)] and w._prs["%7"][0]["named"]
+
+
+def test_a_move_confirms_no_link_its_source_could_not(claude):
+    claude("which seeds need cold?")
+    w = Watcher(None, use_llm=False)
+    w._prs["%1"] = [{**PR, "session": "old", "named": False}]
+    w.carry_prs("%1", "old", "%7", SID)
+    assert _numbers(w._prs["%7"]) == [(418, SID)]
+    w._accumulate_prs("%7", [PR], _Pane())
+    assert not w._prs["%7"]

@@ -56,6 +56,44 @@ There is intentionally no regex or URL scraping. Code cannot tell whether `#4955
 the change being fixed, one row among fifty open PRs, or an unrelated example. That
 decision stays in the semantic classifier that already reads the pane trajectory.
 
+### The number must be in the conversation
+
+An agent's status line can name the pull request of whatever branch its folder has checked
+out, and the model took that for the session's work, so every session started in the folder
+was linked to it. The status line is never written to the agent's transcript. So a PR is
+linked to a Claude or Codex session only once its number appears in that session's own
+transcript. This judges no wording: like the repository check, it asks whether what the model
+names has evidence, and the model still decides what is work.
+
+Telling the model about the status line was tried first (#891). Rules did not hold, and the
+wording that did cost unrelated reads. Cutting the status line out of the screen would need
+code to know where it begins.
+
+- The number must stand alone in the record's text, not inside an id, a hash, a date (dashes or slashes), a time
+  or a longer number; the transcript's own numeric fields (token counts) are not text. A small number can still turn up by
+  chance, which leaves things as they were before the check.
+- A first look reads only the last 500 records of each of the session's files (its
+  transcript, Codex rollouts and subagents', all newest first), then only what was added
+  since, and one check reads no more than 8 MB across them. The screen the model read holds just the
+  latest turns, so the agent's own mention of a number on it is there, while reading whole
+  transcripts (one ran to 819 MB, another session had hundreds of subagent files) per link
+  froze the daemon. Records rather than bytes, so a screenshot after the mention leaves it in
+  reach; only a record's text is searched, not an image's or a signature's encoded bytes. A
+  check that runs out of budget, or meets the number in a record not yet whole or broken,
+  can't tell, and the PR is linked as before.
+- A refused PR comes back when the transcript names it and a read reports it again.
+- A Claude session just started is registered before it has a transcript. Nothing was said in
+  it, so nothing is linked. A Codex thread without a file yet counts as one that can't be read.
+- Where any of its transcript can't be read, or the session can't be told, the PR is linked as
+  before, unless a readable part names it with this repository.
+- A link made while no transcript could tell goes once one can and lacks the number.
+- A found number is marked on the link (`named`) and never looked for again. A moved session's
+  links keep their mark, since a transcript carried to another agent leaves things out.
+- A conversation that prints another pane's screen has that pane's PR in its transcript, so
+  the check can't tell the two apart.
+
+The pane's summary is the model's prose and can still mention the folder's PR.
+
 ## Repository identity
 
 The watcher resolves the pane cwd's local `origin` with `git remote get-url origin` and
@@ -123,7 +161,9 @@ of one screen. The set is not such a reading: it accumulates over the session, e
 entry was checked against the screen when it was added, and GitHub retires it. Dropping
 it with the card kept only the PRs still on screen at the restart, though the rest were
 still open. The cost is that a wrong association is no longer purged by a parser bump
-and lasts until GitHub retires it or the pane closes. This is restart recovery for a
+and lasts until GitHub retires it or the pane closes, or, for a link the transcript check
+never confirmed, until a read reports it again and the transcript lacks it. A restart
+checks nothing, so its cost does not grow with the stored links. This is restart recovery for a
 live pane, not a durable historical database. Durable cross-session PR history, if ever
 needed, is a separate design rather than an accidental dependency on agent history.
 
