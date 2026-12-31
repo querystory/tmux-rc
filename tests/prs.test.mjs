@@ -87,6 +87,94 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   assert.deepEqual(asked, [64, 64, 2]);
 });
 
+test("a pane's PR row shows its lines once a failed ask is asked again on its own, and a lookup that keeps failing backs off", async (t) => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1798000000000 });
+  const link = "https://github.com/example-org/shop-api/pull/7", node = { classList: { add() {} }, querySelectorAll: () => [], querySelector: () => null };
+  const pr = { repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state: "wait", size: { code: [12, 3], tests: [40, 0] }, flags: [], shots: [], files: 2, changed: [], areas: [] };
+  const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); }; // and let its asks settle
+  // A pane whose asks fail `failing` times; its repaint reads the row again, as the app's does.
+  const pane = (failing, refused = () => { throw new Error("timed out"); }) => {
+    const seen = { waits: [], asked: [], markup: "", shown: undefined, also: [] };
+    const entries = setupPrEntries({ html: (_, said) => { seen.markup = said; }, text() {},
+      repaint: () => { seen.shown = entries.at(link); seen.also.forEach(entries.at); if (seen.shown) entries.paint(node, seen.shown, "list"); },
+      request: async (url, __, wait) => { seen.waits.push(wait); seen.asked.push(new URL(url, "http://x").searchParams.getAll("of").map((l) => l.split("/").pop()).join()); if (failing-- > 0) return refused(); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
+    entries.at(link);
+    return { entries, seen };
+  };
+  const slow = pane(1);
+  await tick(0);
+  assert.equal(slow.seen.shown, null); // a slow machine's answer timed out: a plain row for now
+  await tick(5000 - 1); slow.entries.at(link); await tick(0);
+  assert.equal(slow.seen.waits.length, 1);
+  await tick(1); await tick(0); // the scheduled repaint asks again by itself
+  assert.equal(slow.seen.shown, pr);
+  assert.match(slow.seen.markup, /pr-all"><b class="pr-add">\+52<\/b> <b class="pr-del">−3<\/b>/);
+  assert.ok(slow.seen.waits.every((w) => w > 8000)); // longer than an ordinary request's wait
+  slow.entries.paint(node, { ...pr, size: {} }, "list");
+  assert.doesNotMatch(slow.seen.markup, /pr-add|pr-del/);
+  const down = pane(Infinity);
+  await tick(0); await tick(5000);
+  assert.equal(down.seen.waits.length, 2); // one fast retry, then once a minute
+  await tick(60000 - 1); down.entries.at(link); await tick(0);
+  assert.equal(down.seen.waits.length, 2);
+  down.seen.also = ["https://github.com/example-org/shop-api/pull/8"]; // asked first in the same ask
+  await tick(1); await tick(0); // the repaint due a minute on asks by itself
+  assert.equal(down.seen.waits.length, 3);
+  await tick(5000); await tick(0); // #8's quick retry
+  await tick(55000); await tick(0); // and #7's a minute on, though #8's came between
+  assert.deepEqual(down.seen.asked, ["7", "7", "7,8", "8", "7"]);
+  const gathering = pane(1, () => ({ prs: [], states: {}, complete: false })); // an answer still being gathered
+  await tick(0); await tick(5000); await tick(0);
+  assert.equal(gathering.seen.shown, pr);
+  let calls = 0;
+  const late = pane(2, () => { if (!calls++) throw new Error("timed out"); return { prs: [], states: {}, complete: false }; });
+  await tick(0); await tick(5000); await tick(0);
+  assert.equal(late.seen.shown, null); // still its clone's lines while the rest is gathered
+  for (const complete of [false, true]) { // a failure the server reports, on a first read or a later one, backs off the same
+    const unread = pane(Infinity, () => ({ prs: [], states: {}, complete, failed: "the pull requests can't be read" }));
+    await tick(0);
+    assert.equal(unread.seen.shown, null); // its clone's lines meanwhile
+    for (let i = 0; i < 4; i++) await tick(5000);
+    assert.equal(unread.seen.waits.length, 2);
+    await tick(45000); await tick(0);
+    assert.equal(unread.seen.waits.length, 3, complete);
+  }
+});
+
+test("a slow answer within the ask's wait is drawn without asking again, the clone's lines meanwhile", async (t) => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1798000000000 });
+  const link = "https://github.com/example-org/shop-api/pull/7", pr = { url: link, size: { code: [1, 0] } };
+  let asks = 0, shown;
+  const entries = setupPrEntries({ repaint: () => { shown = entries.at(link); }, request: (_, __, wait) => { asks++; // answers at 15s, or times out at its wait
+    return new Promise((done, fail) => { setTimeout(() => (wait > 15000 ? done({ prs: [pr], states: {}, complete: true }) : fail(new Error("timed out"))), Math.min(wait ?? 8000, 15000)); }); } });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+  entries.at(link); await tick(0); await tick(8000);
+  assert.equal(shown, null); // past the usual wait: the clone's lines
+  await tick(7000);
+  assert.deepEqual([shown, asks], [pr, 1]);
+});
+
+test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  const link = "https://github.com/example-org/shop-api/pull/7", pending = [];
+  const pr = (state) => ({ repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state, size: { code: [1, 0] } });
+  const entries = setupPrEntries({ repaint() {}, request: () => new Promise((done) => pending.push(done)) });
+  const settle = () => new Promise((done) => setTimeout(done, 10));
+  const answer = (i, state) => { pending[i]({ prs: [pr(state)], states: {}, complete: true }); return settle(); };
+  entries.at(link); await settle();
+  entries.forget(); // a merge sent, and the old answer comes before anything asks again
+  await answer(0, "ready");
+  assert.equal(entries.at(link), undefined); await settle();
+  await answer(1, "merging");
+  assert.equal(entries.at(link).state, "merging");
+  entries.forget(); entries.at(link); await settle(); // and one that comes after the newer answer
+  entries.forget(); entries.at(link); await settle();
+  await answer(3, "merging"); await answer(2, "ready");
+  assert.equal(entries.at(link).state, "merging");
+});
+
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
   const now = new Date(2026, 11, 24, 15, 0), at = (said) => new Date(later(said, now) * 1000), hm = (d) => [d.getDate(), d.getHours(), d.getMinutes()];
   assert.deepEqual(hm(at("tonight")), [24, 22, 0]);
