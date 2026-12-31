@@ -1288,6 +1288,9 @@ def seed_scratch(root) -> None:
                 "title": "" if title == "-" else title, "description": description,
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
+                # an update is never searched for: its author is known from before it
+                **({"agent_session": SCRATCH_WRITERS[name]["session_id"]}
+                   if updating and name in SCRATCH_WRITERS else {}),
                 **SCRATCH_PUBLISHED.get(name, {})}))
             if os.environ.get("TMUXRC_DEMO_THUMBS") == "blank":  # the suite's (Makefile)
                 Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")

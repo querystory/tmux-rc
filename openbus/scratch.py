@@ -35,6 +35,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import agent_history, scratch_markdown, tmux
+from .agents import AGENTS
 
 logger = logging.getLogger(__name__)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
@@ -54,7 +55,8 @@ _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors,
 _INDEX_LOCK = threading.Lock()
 _INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
 _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
-_missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
+_missed: dict[tuple, float] = {}  # when each (name, inode) was last not found
+_refused: dict[tuple, tuple | None] = {}  # meta.json's _stamp when its author was not saved
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -272,14 +274,14 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
-            # an update's writer is its reviser, searched for from its mark, never the author
-            "session_id": None if updating else meta.get("agent_session"), "folder": folder,
+            # its author's, an update's too: a search for a reviser takes whoever mentioned it
+            "session_id": meta.get("agent_session"), "folder": folder,
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
             "stamped": _when(meta.get("created")),  # the agent's own word, never a guess
             # when meta.json last named its pane (a reviser's, too), and what an update dates from
-            "named": named, "since": named if updating else created,
+            "named": named, "since": named if meta.get("updating") else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
@@ -476,7 +478,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     changed (its page too, say renamed to its index), its thumbnail, title or description
     landed, its author was found or not, an update began or ended, a page was moved to a pane
     (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's
-    pane closed or went quiet, or it got too old), or may have started again. Only that:
+    pane closed or went quiet, or it got too old, or its agent left that pane for a shell),
+    or may have started again. Only that:
     working and quiet look the same. In no particular order, as the gallery sorts after
     listing."""
     panes = {s.get("pane_id"): s for s in states}
@@ -487,7 +490,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], _coming(i, panes) == "stopped",
-                              bool(_open(i, panes)))
+                              bool(_open(i, panes)), (panes.get(_open(i, panes)) or {}).get("tool"),
+                              i["pane"] in daemon_panes())  # its Codex daemon gone
                              for i in listed if i["pending"] or i["updating"]))))
 
 
@@ -613,20 +617,23 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], i["updating"] and i["since"]
+    return i["name"], i["inode"]
 
 
 def _due(todo: list[dict]) -> list[dict]:
     """Those of `todo` whose author is still to be searched for, the authors already found
     filled in. Searched once, then again only while young: an old miss's retry grepped weeks
-    of transcripts for seconds, every _RETRY."""
+    of transcripts for seconds, every _RETRY. One whose author could not be saved, again
+    once its meta.json changes, however old (a malformed one is never searched in vain)."""
     now = time.time()
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
-    return [i for i in todo if not i["session_id"] and (
-        (key := _key(i)) not in _missed
-        or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
+    # not while updated: the reviser's mentions would be taken, and saved, for the author's
+    return [i for i in todo if not i["session_id"] and not i["revising"]
+            and ((key := _key(i)) not in _refused or _refused[key] != _stamp(i["folder"]))
+            and (key not in _missed
+                or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
 
 def _writers(todo: list[dict], *, wait: bool) -> set[str]:
@@ -667,23 +674,37 @@ def _work() -> None:
                 return
 
 
+def _stamp(folder: Path) -> tuple | None:
+    """Which meta.json `folder` holds: its time and inode, None for none."""
+    with suppress(OSError):
+        st = (folder / "meta.json").lstat()
+        return st.st_mtime_ns, st.st_ino
+    return None
+
+
 def _search(todo: list[dict]) -> None:
-    """Search the transcripts for each item's author, saving the one found (an update's
-    reviser is searched for from its mark, and kept only in memory)."""
+    """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
-        if not (due := _due(todo)):
+        now, due = time.time(), _due(todo)  # each meta.json's stamp before its mark is read:
+        stamps = {_key(i): _stamp(i["folder"]) for i in due}  # one rewritten since is refused
+        due = [i for i in due if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
+        if not due:
             return
-        now = time.time()
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        hits = agent_history.writers(_MENTION, {i["name"]: i["created"] for i in due})
         for i in due:
             if hit := hits.get(i["name"]):
+                if annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
+                            hit["session_id"], i["inode"], unless="updating",
+                            stamp=stamps[_key(i)]) is None:  # an update under way, or
+                    # rewritten since its mark was read (one begun and over: the hit may be its
+                    # reviser), or
+                    _refused[_key(i)] = stamps[_key(i)]  # unreadable: asked again once
+                    _missed.pop(_key(i), None)  # meta.json changes, however old the page
+                    continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                if not i["updating"]:  # not into a folder rebuilt during the search
-                    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
             else:
                 _missed[_key(i)] = now
 
@@ -708,16 +729,22 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None) -> bool:
+             was: str | None = None, unless: str = "", stamp: tuple | None = ()) -> bool | None:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since."""
+    one already there, but for `was`: the value it was read with, out of date since. None,
+    writing nothing, while meta.json has an `unless` field or is no longer `stamp` (rewrite)."""
     def add(current: dict) -> dict | None:
+        if unless and isinstance(mark := current.get(unless), str) and mark.strip():
+            refused.append(True)
+            return None
         if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
         return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
-    return rewrite(meta, root, add, inode)
+    refused: list[bool] = []
+    done = rewrite(meta, root, add, inode, stamp)
+    return None if refused or done is None else done
 
 
 @contextlib.contextmanager
@@ -732,21 +759,27 @@ def locked(folder: Path):
         os.close(fd)
 
 
-def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
+def rewrite(meta: Path, root: Path, change, inode: int = 0, stamp: tuple | None = ()
+            ) -> bool | None:
     """Replace meta.json with `change` of what it holds ({} for none; None changes
     nothing), keeping the file's time. Never into a meta.json that is unreadable or a
     symlink: those are the agent's to fix. With `inode`, only while its folder is still
-    that one."""
+    that one; with a `stamp`, None for a meta.json no longer that one (_stamp), and for one
+    unreadable."""
     try:
         with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
+            if stamp != () and _stamp(meta.parent) != stamp:
+                return None
             newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
-            if not isinstance(current, dict) or (data := change(current)) is None:
+            if not isinstance(current, dict):
+                return None  # not an object: unreadable, as for a malformed one
+            if (data := change(current)) is None:
                 return False
             text = json.dumps(data, indent=1) + "\n"
 
@@ -757,8 +790,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 elif newest is not None:  # one made here dates from its page: no edit for
                     os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
-    except (OSError, ValueError):
-        return False
+    except (OSError, ValueError):  # unreadable or unwritable (mid-write, perhaps): no answer
+        return None
     if meta.parent.parent == root:
         _notify_index(root, (meta.parent.name,))
     return True
@@ -854,9 +887,21 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
     panes = {s.get("pane_id"): s for s in states}
     for i in listed:
         pane = _open(i, panes)
-        _read(i, panes, pane, i["pane"])
+        at, named = pane, i["pane"]  # an update's, Recent's too: by time while Codex's daemon
+        if i["revising"] and (_daemons_pane(i["pane"], pane, panes) or (  # or Codex named
+                panes.get(pane) or {}).get("tool") == "codex"):  # the pane, stopped
+            at = named = None  # once its reviser left it for a shell
+        elif i["revising"] and (panes.get(pane) or {}).get("tool") == "shell":
+            at = None
+        _read(i, panes, at, named)
         i["pane"] = pane
     return panes
+
+
+def _daemons_pane(named: str | None, pane: str | None, panes: dict) -> bool:
+    """Whether `named` is a running Codex daemon's pane: still that pane (`pane`, as _open
+    found it) or closed, not an id dealt out anew."""
+    return named in daemon_panes() and (pane == named or named not in panes)
 
 
 def _open(i: dict, panes: dict) -> str | None:
@@ -891,6 +936,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
     shows. Returns the panes by id. An author not known yet is searched for in the
     background, for the next load, unless `wait` (_writers)."""
+    claimed = [i["pane"] for i in listed]  # as meta.json names them, before _progress
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -912,34 +958,16 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
-    for i in listed:
+    for i, named in zip(listed, claimed, strict=True):
         s = running.get(i["session_id"]) or {}
-        # The writer's pane, if open; else the pane named, which stands when nobody can say
-        # where the writer is: only the index knows it (no binary, a subagent), or the
-        # process scan failed (`running_unknown`). A pending card follows its writer; one
-        # found but gone from every pane has stopped, however recent the folder; one alive
-        # that no pane shows (Codex without `session-id` in its status bar) works on by time.
-        # A daemon's pane never stands for a writer found: it names whoever started Codex.
-        # Nor does an unsure pane while its writer is first searched for: it may be another's.
-        unknown = i["name"] in searching and i["pane"] not in sure
-        stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
-        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
-        # standing, as a link only: no reply goes there, and progress reads as for no pane.
-        missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
-                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
-        located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
-        at = open_in[s["session_id"]] if located else stand
-        i["sure"] = bool(at) if located else i["pane"] in sure and not missed
-        if moved := bound.get(i["name"]):
-            at, i["sure"] = moved, True
-        if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
-            named = at or (None if unknown or s.get("running") else i["pane"])
-            i["pane"] = at
-            _read(i, panes, at, named)
-        if missed:
-            _read(i, panes, None, None)
+        follow = False
+        if i["revising"] and i["name"] not in bound:  # its mark, its index away a moment or not
+            author = None if s.get("running_unknown") else open_in.get(s.get("session_id"))
+            _revision(i, panes, _daemons_pane(named, i["pane"], panes), named, author)
+        else:
+            follow = _writer(i, s, panes, sure, daemons, open_in, bound, searching)
         if (pane := panes.get(i["pane"])) is not None:
-            if s and not missed:  # its session, found in a new pane: its page comes along
+            if follow:  # its session, found in a new pane: its page comes along
                 _read(i, panes, i["pane"], i["pane"])
             _author(i, pane.get("tool"), account.get(i["pane"]) or {})
             i["where"] = where(pane)
@@ -952,6 +980,64 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # Noted only now, as each card reads: a _progress alone (opened's) knows less.
     _BASIS.update({(i["name"], i["inode"]): i["basis"] for i in listed})
     return panes
+
+
+def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str | None
+              ) -> None:
+    """An update's pane and progress, its reviser never searched for (whoever last mentioned
+    the folder would win). The pane named with its mark, while that is still the pane and an
+    agent runs there: the reviser, a reply target only while its author is found running
+    there (any other agent there may have taken the pane since, and Codex's daemon names
+    its first pane for every session); one not identified yet gives way to the author.
+    Else its author's pane, where it runs now, as a link only unless it is the pane named
+    (a Codex pane no shared daemon stamps). Else the agent in the daemon's pane, as a link.
+    Else none: by time while the pane named is Codex's (its daemon's, open or not, or a
+    Codex pane), stopped once any other has closed or is a shell."""
+    pane = i["pane"]
+    tool = (panes.get(pane) or {}).get("tool")
+    here = pane if pane and tool not in ("codex", "shell") else None
+    if here and not daemon and (tool in AGENTS or not author):  # (an author found in
+        # another pane may be the reviser, resumed: another agent took this one)
+        i["sure"] = author == pane
+    elif author:  # a reply target only in the pane named, its own daemon's or not
+        here, i["sure"] = author, author == pane and not daemon
+    else:
+        i["sure"] = False
+        named = None if daemon or tool == "codex" else named
+    i["pane"] = here
+    _read(i, panes, here, here or named)
+
+
+def _writer(i: dict, s: dict, panes: dict, sure: set, daemons: set, open_in: dict,
+            bound: dict, searching: set) -> bool:
+    """i's `pane`, `sure` and progress by its writer session `s` (resolve); whether its page
+    follows that session to a new pane."""
+    # The writer's pane, if open; else the pane named, which stands when nobody can say
+    # where the writer is: only the index knows it (no binary, a subagent), or the
+    # process scan failed (`running_unknown`). A pending card follows its writer; one
+    # found but gone from every pane has stopped, however recent the folder; one alive
+    # that no pane shows (Codex without `session-id` in its status bar) works on by time.
+    # A daemon's pane never stands for a writer found: it names whoever started Codex.
+    # Nor does an unsure pane while its writer is first searched for: it may be another's.
+    unknown = i["name"] in searching and i["pane"] not in sure
+    stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
+    # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
+    # standing, as a link only: no reply goes there, and progress reads as for no pane.
+    missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
+              and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+    located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
+    at = open_in[s["session_id"]] if located else stand
+    i["sure"] = bool(at) if located else i["pane"] in sure and not missed
+    if moved := bound.get(i["name"]):  # read there, even under the id meta.json names
+        at, i["sure"] = moved, True
+        _read(i, panes, moved, moved)
+    if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
+        named = at or (None if unknown or s.get("running") else i["pane"])
+        i["pane"] = at
+        _read(i, panes, at, named)
+    if missed:
+        _read(i, panes, None, None)
+    return bool(s) and not missed
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1170,7 +1256,7 @@ def version(i: dict) -> str:
 def update(i: dict | None, states: list[dict], pane_of=lambda _entry: None) -> dict | None:
     """The update under way to the page of `i` (a card), for its Markdown bar and the app's
     viewer: its `label` (status), `what` is changing, and whether it has `stopped`. None for
-    any other folder. `states` and `pane_of` find its reviser as the gallery does (no
+    any other folder. `states` and `pane_of` find its writer as the gallery does (no
     accounts: it is asked every few seconds). Empty while meta.json is unreadable
     (mid-write): no answer yet."""
     if i and not i["read"]:

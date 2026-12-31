@@ -323,12 +323,21 @@ def _transcripts(e: dict) -> list[str]:
 
 
 def _root(e: dict, by_id: dict) -> dict:
-    """The top-level session a (sub)agent's entry belongs to, as far as the index knows."""
+    """The top-level session a (sub)agent's entry belongs to, as far as the index knows: its
+    parent_session, else the session of its harness it is filed under (index/<harness>/<id>/;
+    many Codex subagents name none)."""
     seen = set()
-    while (parent := by_id.get(e.get("parent_session"))) and id(parent) not in seen:
+    while (parent := by_id.get(e.get("parent_session")) or _filed_under(e, by_id)
+           ) and id(parent) not in seen:
         seen.add(id(parent))
         e = parent
     return e
+
+
+def _filed_under(e: dict, by_id: dict) -> dict | None:
+    path = Path(e.get("entry") or "")
+    parent = by_id.get(path.parent.name) if path.parent.parent.name != "index" else None
+    return parent if parent and parent.get("harness") == e.get("harness") else None
 
 
 def opened() -> dict[str, tuple[str, float]]:

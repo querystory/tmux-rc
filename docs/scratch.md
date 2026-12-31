@@ -109,6 +109,7 @@ script can offer a quote the same way; like a draft, it only reaches the box at 
 
 Its **To** chip names that pane. The maker is the one the gallery's card names: the pane
 the session that wrote the page runs in now, whatever pane id its meta.json names. When no open pane can be confirmed
+as the one to answer (a card can link a pane during an update and still not be sure of it)
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
 every device, until that pane closes.
 
@@ -289,8 +290,24 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
   session was active when the folder appeared and mentioned its path, and writes the
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
-  searched once. For a page being updated, the session asked for is the reviser's, active
-  when the `updating` mark was written; the author stays the page's owner after. The pane
+  searched once. A page is never searched for while it is being updated: the reviser's
+  mentions would be taken for its author's, and the latest-started session to mention the
+  folder wins (an agent that maps everyone's work mentions every folder). The mark is read
+  as the search starts, and an answer is dropped if `meta.json` changed since; an agent's edit
+  landing in the instant the answer is saved (agents take no lock) can still be overwritten,
+  as with every generated field. A search after an
+  update can still take a reviser active when the page appeared for its author, as the
+  mentions it finds are not dated. An update follows
+  the pane named with its `updating` mark while an agent runs there and that pane can
+  vouch for itself (below). Replies go there only while the page's author is found running
+  in that pane (another agent there may have taken the pane since), and never when Codex's
+  daemon, which names its first pane for every session, named it; else the viewer asks you
+  to choose a pane. An agent not identified yet gives way to the author. Otherwise the update follows its author's
+  pane, as a link only unless that is the pane named: nothing else says the author is the
+  one revising. Another agent now in the pane of Codex's daemon is linked the same way,
+  and the update read from its activity. With none of these, it runs
+  on by time while the pane named is Codex's (its daemon's, even closed or a shell, or a
+  Codex pane), and has stopped once any other pane named closes or is a shell. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
@@ -299,7 +316,8 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its program restarts (a respawn, a resume); a page from another machine names some other
   server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
-  rewrites it with its own when it starts.
+  rewrites it with its own when it starts. A subagent the search finds counts as the session it is filed under
+  in agent-history's index, whether or not its entry names that parent.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).
