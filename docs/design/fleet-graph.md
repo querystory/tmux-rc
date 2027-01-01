@@ -217,6 +217,13 @@ passes that would bury everything else, as a CI chart folds one job's runs. Grey
 sessions that share a PR, a branch other than trunk, or a parent; a key shared by more than
 twelve links each only to the biggest, or the picture becomes a hairball.
 
+History opens on a day, not a week: a week of a busy machine is a thousand circles and
+seconds of reading, and a day is what one glance wants. A quiet day would draw nearly empty, so
+the day reaches back to the 30th latest session you typed into and says from when; the longer
+ranges stay exact. The app keeps each range's last answer on the device and draws it at once,
+saying how old it is while it refreshes, and the server brings the index up to date in the
+background rather than making the first opener wait the minute that takes.
+
 The server sends the sessions and their links (`/api/history-graph`), and the app lays them
 out at the width it has, so the same data draws at card width and full screen, which a fixed
 SVG from the server could not do. An earlier `tmux-rc history-graph` command drew that fixed

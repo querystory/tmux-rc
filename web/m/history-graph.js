@@ -15,42 +15,48 @@ const most = (xs, f) => xs.reduce((m, x) => Math.max(m, f(x)), -Infinity);
 const usd = n => n.cost == null ? 'no cost data' : `$${n.cost.toFixed(n.cost >= 100 ? 0 : 2)}`;
 const named = n => n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session');
 const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
-const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
+const clock = t => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+// A day reaches back to your 30th latest session, and says from when.
+const span = (data, days) => days === 'All' ? 'in all saved history' : days === '1d' && data.since ? `since ${clock(data.since * 1e3)}` : `in the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
 
 // One request per range, kept ten minutes: the index moves slowly, and a poll redraws the card
 // every few seconds. `redraw` runs when it lands; one that failed is tried again a minute later.
-const got = {};
+// The last answer is saved too, so a reload or relaunch draws it at once while it refreshes.
+const got = {}, saved = days => `tmuxrc-history-${days}`;
+const restore = days => { try { const { when, text } = JSON.parse(localStorage.getItem(saved(days))); return { at: when, when, text, data: check(text) }; } catch { return { at: 0 }; } };
 export function load(days, redraw) {
-  const g = got[days] ||= { at: 0, waiting: new Set() };
+  const g = got[days] ||= { ...restore(days), waiting: new Set() };
   if (!g.busy && Date.now() - g.at > 6e5) { g.busy = true; fetchRange(days, g); }
   if (g.busy) g.waiting.add(redraw); // each screen (one function apiece) that asked meanwhile hears when it lands
   return g.data;
 }
 const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
-  .then(text => { // an unchanged answer keeps its object: nothing redraws
-    if (text === g.text) return true;
-    const data = JSON.parse(text), n = data?.sessions?.length;
-    const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
-    if (![data?.sessions, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
-      || !data.sessions.every(s => [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string' && typeof s.repo === 'string'
-        && ['tool', 'account', 'account_dir', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.cost === undefined || Number.isFinite(s.cost) && s.cost >= 0) && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
-    return Object.assign(g, { data, text });
-  })
+  .then(text => text === g.text || Object.assign(g, { data: check(text), text })) // an unchanged answer keeps its object: nothing redraws
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
   .then(ok => {
+    if (ok) try { localStorage.setItem(saved(days), JSON.stringify({ when: g.when = Date.now(), text: g.text })); } catch { /* full: this page's copy still serves */ }
     Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok ? 0 : 54e4) });
     const calls = [...g.waiting];
     g.waiting.clear(); calls.forEach(f => f());
   });
+// What the renderer reads, checked before it replaces a good answer.
+function check(text) {
+  const data = JSON.parse(text), n = data?.sessions?.length;
+  const index = i => Number.isInteger(i) && i >= 0 && i < n;
+  if (![data?.sessions, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index)) || !(data.since === undefined || Number.isFinite(data.since))
+    || !data.sessions.every(s => [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string' && typeof s.repo === 'string'
+      && ['tool', 'account', 'account_dir', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.cost === undefined || Number.isFinite(s.cost) && s.cost >= 0) && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+  return data;
+}
 // Try a failed range again now, rather than in a minute: the button beside every failure says.
 export const retry = days => { if (got[days]) got[days].at = 0; };
 export const retryButton = days => got[days]?.failed ? ' <button class="fg-retry" type="button">Try again</button>' : '';
 // What the card's line and the view say of the range: its counts, or why there are none, and
-// whether the last refresh failed.
-export const stale = days => got[days]?.failed && got[days].data ? 'Could not refresh: showing earlier results' : '';
+// whether what it shows is older than a refresh, from a failed one or a saved copy.
+export const stale = days => { const g = got[days]; return g?.data && (g.failed || Date.now() - g.when > 6e5) ? `${g.failed ? 'Could not refresh' : 'Refreshing'}: showing earlier results from ${clock(g.when)}` : ''; };
 export const summary = (data, days) => (!data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
-  : !data.sessions.length ? `No agent sessions in ${span(days)}`
-  : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`) + (stale(days) ? ` (${stale(days).toLowerCase()})` : '');
+  : !data.sessions.length ? `No agent sessions ${span(data, days)}`
+  : `${runs(data.sessions)} sessions ${span(data, days)} · you typed into ${data.sessions.filter(s => s.steered).length}`) + (stale(days) ? ` (${stale(days).toLowerCase()})` : '');
 const KEY = 'Circle: a session, sized by its transcript; a pale one can be several headless runs on one branch. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent.';
 
 // Circles along a spiral, each at the first spot touching none placed before, as a word cloud

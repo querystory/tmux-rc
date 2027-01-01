@@ -4,6 +4,8 @@ a circle, headless runs folded per branch, tool and account, and links between t
 import json
 import random
 import subprocess
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -63,7 +65,7 @@ def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(tmp_path, monkeyp
     for omp in ("o1", "o2"):  # omp names a subagent only within its parent
         entry(tmp_path, "omp", omp, cwd="/srv/example-org/w", typed=1)
         entry(tmp_path, "omp", "reviewer", parent=omp, cwd="/srv/example-org/w")
-    nodes = history_graph.sessions(7)
+    _, nodes = history_graph.sessions(7)
     edges = {("claude:/p1", "claude:/p2"), ("claude:/b1", "claude:/b2"),  # main joins nothing
              ("claude:/m1", "claude:m1/kid"), ("claude:kid/grandkid", "claude:m1/kid"),
              ("omp:/o1", "omp:o1/reviewer"), ("omp:/o2", "omp:o2/reviewer")}
@@ -79,7 +81,7 @@ def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
     entry(tmp_path, "codex", "child", parent="run", cwd=cwd)
     entry(tmp_path, "codex", "grandchild", parent="child", cwd=cwd)
     entry(tmp_path, "codex", "resumed", entrypoint="exec", cwd=cwd, typed=2, ran=4)
-    nodes = {n["id"]: n for n in history_graph.sessions(7)}
+    nodes = {n["id"]: n for n in history_graph.sessions(7)[1]}
     assert [n["runs"] for n in nodes.values() if n["id"].startswith("loop")] == [3]
     assert nodes["codex:/resumed"]["steered"]
     assert nodes["codex:/resumed"]["messages"] == 2  # the exec prompts are not theirs
@@ -123,7 +125,7 @@ def test_repositories_are_told_apart_by_identity_not_name(tmp_path, monkeypatch)
     entry(tmp_path, "claude", "unsure", cwd="/srv/removed/wt-2", typed=1, branches=["idea"],
           prs=["https://github.com/org-b/web/pull/6"])
     entry(tmp_path, "antigravity", "nowhere", typed=1)  # Antigravity may know no folder
-    nodes = history_graph.sessions(7)
+    _, nodes = history_graph.sessions(7)
     assert sorted(n["repo"] for n in nodes) == ["no folder"] + ["web"] * 6
     assert set(history_graph._edges(nodes)) == {  # "idea" elsewhere is another repository's
         ("claude:/forked", "claude:/gone"), ("claude:/forked", "claude:/org-a"),
@@ -140,7 +142,7 @@ def test_a_removed_worktree_joins_a_job_whose_checkout_only_an_old_root_names(
     entry(tmp_path, "codex", "kid", parent="old", cwd="/srv/elsewhere")  # names no checkout
     entry(tmp_path, "codex", "away", cwd="/srv/removed/wt-3",
           prs=["https://github.com/org-d/web/pull/3"], **run)
-    nodes = history_graph.sessions(7)
+    _, nodes = history_graph.sessions(7)
     assert [n["runs"] for n in nodes] == [2]  # the child and the removed worktree's run
 
 
@@ -163,7 +165,7 @@ def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_pat
           prs=["https://gitlab.example/team/pull/lib/pull/2"])
     entry(tmp_path, "claude", "gone2", cwd="/srv/removed/wt-5", typed=1, branches=["z"],
           prs=["https://gitlab.example/me/lib/pull/7"])  # the fork's, as rewritten
-    nodes = history_graph.sessions(7)
+    _, nodes = history_graph.sessions(7)
     assert [n["repo"] for n in nodes] == ["lib", "lib", "lib"]
     assert set(history_graph._edges(nodes)) == {
         ("claude:/fork", "claude:/gone"), ("claude:/fork", "claude:/gone2"),
@@ -243,3 +245,41 @@ def test_a_session_open_in_a_pane_carries_its_cost_and_no_other_does(tmp_path, m
     assert costs == {sid: 1204.5, thread: 2.0}  # no session id, or no finite cost, names nothing
     sessions = history_graph.graph(7, costs)["sessions"]
     assert sorted(s.get("cost", -1) for s in sessions) == [-1, 1204.5]  # none, never $0
+
+
+def test_a_day_reaches_back_to_your_thirtieth_latest_session_and_other_ranges_stay_exact(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(history_graph, "_RECONCILED", [float("inf")])  # no reconcile
+    for i in range(40):  # one you typed into every 3 hours, with a headless run beside each
+        entry(tmp_path, "claude", f"s{i}x", age=3 * i + 1, typed=1, cwd="/srv/example-org/w")
+        entry(tmp_path, "codex", f"r{i}x", age=3 * i + 1, entrypoint="exec", ran=1)
+    g = history_graph.graph(1)
+    back = (datetime.now(UTC).timestamp() - g["since"]) / 3600
+    assert 3 * 29 + 1 <= back < 3 * 29 + 1.1  # the 30th: not its headless neighbour
+    assert sum(s["steered"] for s in g["sessions"]) == 30
+    assert sum(s["steered"] for s in history_graph.graph(3)["sessions"]) == 24
+
+
+def test_a_stale_index_is_reconciled_in_the_background_one_run_at_a_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(history_graph, "_RECONCILED", [0.0])
+    monkeypatch.setattr(history_graph, "_RECONCILING", threading.Lock())  # not an earlier test's
+    started, done, runs = threading.Event(), threading.Event(), []
+    def slow(home):
+        runs.append(home)
+        started.set()
+        done.wait(10)
+    monkeypatch.setattr(agent_history, "reconcile", slow)
+    monkeypatch.setattr(history_graph.accounts, "codex_homes", list)
+    entry(tmp_path, "claude", "s1x", typed=1, cwd="/srv/example-org/w")
+    assert len(history_graph.graph(7)["sessions"]) == 1  # answered while it still runs
+    assert started.wait(5) and history_graph._RECONCILING.locked()
+    history_graph._RECONCILED[0] = 0.0  # even due again, a second run waits for the first
+    history_graph.graph(7)
+    done.set()
+    for _ in range(100):
+        if not history_graph._RECONCILING.locked():
+            break
+        time.sleep(0.05)
+    assert not history_graph._RECONCILING.locked() and runs == [None]

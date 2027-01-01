@@ -23,6 +23,9 @@ test("an empty range lays out a finite picture, and a folded loop counts each of
   assert.ok(Number.isFinite(L.H) && L.H > 0);
   const { summary } = await import("../web/m/history-graph.js");
   assert.equal(summary({ areas, sessions: [], links: [] }, "1d"), "No agent sessions in the last 1 day");
+  const since = new Date(2026, 11, 1, 14, 5).getTime() / 1e3; // a day reaching back further says from when; 3d stays exact
+  assert.match(summary({ areas, sessions: [], links: [], since }, "1d"), /^No agent sessions since \S+ \S*2:05/);
+  assert.equal(summary({ areas, sessions: [], links: [], since }, "3d"), "No agent sessions in the last 3 days");
   const loop = { ...sessions[1], runs: 20 };
   assert.match(summary({ areas, sessions: [sessions[0], loop], links: [] }, "7d"), /^21 sessions in the last 7 days · you typed into 1$/);
 });
