@@ -2505,8 +2505,11 @@ class Watcher:
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
             # Shown, not answerable until read again. On the card itself: a retry that
-            # succeeds must not vouch for the buttons of a card it has yet to replace.
+            # succeeds must not vouch for the buttons of a card it has yet to replace. Open
+            # pages are told at once, as of input: this card waits for the slowest pane.
             if isinstance(state.get("question"), dict):
+                if not state["question"].get("outdated"):
+                    self.nudge()
                 state["question"] = {**state["question"], "outdated": True}
             state.pop("offers", None)
             if offers:
