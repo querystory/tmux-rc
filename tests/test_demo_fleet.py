@@ -33,7 +33,8 @@ def _everything() -> str:
                        demo.SCRATCH_PUBLISHED, demo.SHOWCASE_SCRATCH, demo.PAGES, demo.DIGEST,
                        demo.side_by_side_runs(), demo.showcase_run(), demo.quick_read(),
                        demo.pull_requests(pull_requests.STATES, pr_export.IMPACT),
-                       demo.PULL_DIFF, demo.PULL_TEST_DIFF, _website()])
+                       demo.PULL_DIFF, demo.PULL_TEST_DIFF, _website(),
+                       demo.history_sessions(3650)], default=sorted)
 
 
 def test_fleet_contains_nothing_private():
