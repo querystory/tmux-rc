@@ -250,6 +250,49 @@ test("a question's pull request opens where it is asked, and reads a file's chan
   } finally { await demo.close(); }
 });
 
+for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "#side-list"], ["the phone's list", "PHONE", "#filter=attention", "#pane-list"]])
+  test(`in ${name}, an opened pull request scrolls inside its card and keeps its place through a repaint`, { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+    const demo = await shared();
+    try {
+      let last = true, version = 1e6; // whether its pane is the list's last ask
+      const page = await demo.open(browser[viewport], "light", hash, undefined, async (p) => {
+        await p.addInitScript(() => localStorage.setItem("tmuxrc-sidebar", "250"));
+        await edit(p, "**/api/state*", async (data) => {
+          await new Promise((done) => setTimeout(done, 60));
+          data.version = version++;
+          if (last) data.panes.find((pane) => pane.pane_id === "%48").state_since = 1;
+        });
+      });
+      const card = page.locator(`${list} > *`, { has: page.locator(".sb-prs .pr-entry") }), entry = card.locator(".pr-entry").first(), body = entry.locator(".pr-body");
+      await entry.waitFor();
+      await page.waitForTimeout(500); // it takes no tap at first (live-lists.js)
+      await entry.locator("[data-pr-open]").focus();
+      await page.keyboard.press("Enter");
+      await body.waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.ariaExpanded), "true"); // the same key shuts it again
+      assert.match(await entry.locator(".pr-do").evaluate((el) => getComputedStyle(el, "::before").content), /Close/);
+      assert.ok(await body.evaluate((el) => el.clientHeight <= 160 && el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth));
+      assert.ok((await card.boundingBox()).height < browser[viewport].height * 0.65); // it was 784 of 900 in the sidebar, 682 of 844 on a phone
+
+      const file = entry.locator(".pr-file summary").first(), at = () => page.evaluate(() => [document.activeElement.closest("details")?.dataset.k, Math.round(document.activeElement.closest(".pr-body")?.scrollTop)]);
+      await file.focus(); // the keyboard brings it into view
+      const was = await at();
+      assert.ok(was[0] && was[1] > 0, String(was));
+      await page.keyboard.press("Enter"); // its lines come, and the entry is drawn anew
+      await entry.locator(".pr-diff").waitFor();
+      assert.deepEqual(await at(), was);
+      const above = () => card.evaluate((el) => [...el.parentElement.children].indexOf(el)), before = await above();
+      last = false; // and it moves above another ask
+      for (let i = 0; await above() === before && i < 100; i++) await page.waitForTimeout(100);
+      assert.notEqual(await above(), before);
+      assert.deepEqual(await at(), was);
+
+      await entry.locator("[data-pr-open]").focus();
+      await page.keyboard.press("Enter");
+      await body.waitFor({ state: "detached" });
+    } finally { await demo.close(); }
+  });
+
 test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {

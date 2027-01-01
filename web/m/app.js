@@ -25,7 +25,7 @@ import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
-import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
+import { setupPrEntries, keepPlace, plainPr, plain } from "/m/pr-entry.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
@@ -262,7 +262,7 @@ function reconcile(parent, values, keyOf, build, update) {
     previous.delete(key);
     node._key = key;
     update(node, value, index);
-    if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
+    if (parent.children[index] !== node) keepPlace(node, () => parent.insertBefore(node, parent.children[index] || null));
   });
   previous.forEach((node) => node.remove());
 }

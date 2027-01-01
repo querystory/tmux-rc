@@ -88,6 +88,17 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
+// Change `node`, an entry or what holds some, by drawing it anew or moving it: what is read in an
+// opened one stays where it was scrolled to, and the keyboard on what it was on.
+const spot = (el) => [el.tagName, el.className, el.getAttribute("href"), el.dataset.act, el.closest("details")?.dataset.k].join(" ");
+export function keepPlace(node, change) {
+  const tops = [...node.querySelectorAll(".pr-body")].map((body) => [body.parentElement, body.scrollTop]).filter(([, top]) => top);
+  const at = node.contains(document.activeElement) && document.activeElement, entry = at && at.closest(".pr-entry"), on = entry && spot(at);
+  change();
+  for (const [el, top] of tops) el.querySelector(".pr-body")?.scrollTo(0, top);
+  if (entry && document.activeElement !== at) (at.isConnected ? at : [...entry.querySelectorAll("a, button, summary")].find((el) => spot(el) === on))?.focus({ preventScroll: true });
+}
+
 export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint() }) {
   const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
   let words = {}, asking = null;
@@ -121,8 +132,10 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    html(node, draw(p, open.has(node._fold), own));
-    for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
+    keepPlace(node, () => {
+      html(node, draw(p, open.has(node._fold), own));
+      for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
+    });
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
