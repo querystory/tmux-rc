@@ -696,7 +696,9 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     assert sent == []
     _screen[0] = box("sleep 10s")
     assert token("outdated") is False
-    # Its reread failed, and the retry that read the pane has yet to publish its own card.
+    watcher.parse_valid = False  # its reread failed, not published yet
+    assert token("outdated") is True
+    watcher.parse_valid = True  # a retry read the pane, its card not published yet
     watcher.states[0]["question"]["outdated"] = True
     assert token("outdated") is True
     assert tap(token()).status_code == 409
