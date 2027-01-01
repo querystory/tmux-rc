@@ -579,7 +579,7 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     # pane re-parses — and that parse fails.
     now[0] = 1050.0
     frame[0] = "? Do you want to proceed?  1. Yes  2. No  3. Later"
-    w.states, version = [dict(first)], w.state_version()
+    w.states, version = [{**first, "pane_id": pane.id}], w.state_version()
     state = _tick(w, pane)
     # Before the deck publishes: a held poll is told, and a retry can't revive the old card.
     assert (told := w.state_version()) > version
