@@ -427,6 +427,7 @@ class Watcher:
         self.tmux_running = True
         self._parse_valid: dict[str, bool] = {}
         self._input_generation: dict[str, int] = {}
+        self._failed_reads: dict[str, int] = {}  # pane_id -> how many so far (outdated_by)
         # Each run counts from its own random base, so no answer token survives a restart:
         # a pane bumps once per input, a vanishing slice of 2**62. Not the clock, which a
         # rollback or a restored snapshot can repeat.
@@ -867,6 +868,20 @@ class Watcher:
                     s["state_since"] = since
             self._bump_state_if_changed(self.states)
 
+    def outdated_by(self, card: dict) -> int:
+        """How many inputs and failed reads the pane has had since the read `card` came from:
+        after any, its question may be answered or replaced. Counts, held against the card's
+        own, so no copy of it nor a later good read can vouch for it."""
+        pane_id = card["pane_id"]
+        return (self._failed_reads.get(pane_id, 0) - card.get("failed_reads", 0)
+                + self.pane_input_generation(pane_id) - card.get("input_generation", 0))
+
+    def _tell_outdated(self, pane_id: str) -> None:
+        """After either count moves: open pages grey the answers it was the first to outdate."""
+        if any(s.get("pane_id") == pane_id and s.get("question") and self.outdated_by(s) == 1
+               for s in self.states):
+            self.nudge()
+
     def invalidate_input_actions(self, pane_id: str, answered: tuple = ()) -> None:
         """Invalidate actions before a pane-input transaction can take its send lock.
         `answered`: the (screen, frame) a claimed answer was read from (consume_answer)."""
@@ -875,6 +890,7 @@ class Watcher:
             self._input_generation[pane_id] = generation
             if answered:
                 self._answered[pane_id] = generation, *answered
+        self._tell_outdated(pane_id)
 
     def consume_answer(self, pane_id: str, screen: str, frame: str) -> None:
         """An answer claimed on this capture is about to be sent: invalidate every token,
@@ -1781,6 +1797,7 @@ class Watcher:
             self._parsed_capture_at,
             self._parse_fails,
             self._parse_valid,
+            self._failed_reads,
             self._unchanged_since,
             self._state_since,
             self._state_key,
@@ -1937,7 +1954,8 @@ class Watcher:
                                          now)
         if state and card.get("version") == self._card_version:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
-            state.pop("input_generation", None)  # the last run's counter, not this one's
+            for count in ("input_generation", "failed_reads"):  # the last run's, not this one's
+                state.pop(count, None)
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
             self._checkpointed[pid] = None  # see _checkpoint
             if state.get("summary"):
@@ -2380,6 +2398,10 @@ class Watcher:
             title_tool = previous_title_tool
         state["agent_title_tool"] = title_tool if state["agent_title"] else None
         self._parse_valid[pane.id] = state.get("parse_ok", True)
+        if not self._parse_valid[pane.id]:
+            self._failed_reads[pane.id] = self._failed_reads.get(pane.id, 0) + 1
+            self._tell_outdated(pane.id)
+        state["failed_reads"] = self._failed_reads.get(pane.id, 0)  # a kept card has its own
         if state.get("parse_ok", True):
             self._accumulate_prs(pane.id, state.get("working_prs") or [], pane, text)
         # Remember the events this parse produced (bounded) for the next call's context,

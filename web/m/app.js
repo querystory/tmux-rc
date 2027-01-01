@@ -228,6 +228,7 @@ let eventsKey = null, latestCapture = "", fontSize = 13;
 // Answers tapped and not yet reflected, per pane (pane id -> { key, option, index, note }): the
 // sidebar can answer several panes inside one hold, and each keeps its own.
 const pendingAnswers = new Map();
+const refused = new Map(); // pane id -> the reading of its question /send last refused an answer to (see outdated)
 // Per-line nodes under #capture, in document order; each caches the markup last written
 // to it (_html). Set when a frame was held back for a selection, so selectionchange
 // knows there is something to catch up on.
@@ -541,7 +542,7 @@ function updateRow(button, pane) {
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending: () => sending, answerWhy, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -1438,7 +1439,7 @@ function drawPage(moved = false) {
   show("overview", overviewVisible()); show("terminal", terminalVisible());
   sizeReview(false);
   if (wide) sizeFleet();
-  text($("activity"), pane ? badgeOf(pane).label : settled ? "Unavailable" : "Loading");
+  text($("activity"), pane ? [badgeOf(pane).label, asks(pane) && since(pane)].filter(Boolean).join(" · ") : settled ? "Unavailable" : "Loading");
   $("activity").className = `badge ${pane ? badgeOf(pane).cls : "unknown"}`;
   text($("tool"), pane?.tool || "");
   const missing = loaded && !pane ? (settled ? "This pane is no longer available." : "Reading terminal sessions...") : panePending(pane) ? "Summarizing…" : "Waiting for activity...";
@@ -1491,7 +1492,7 @@ function drawPage(moved = false) {
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
   }, (button, option) => {
-    button._option = option; button._asks = asksOf(pane); text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
+    button._option = option; button._asks = asksOf(pane); text(button, option.option); block(button, answerWhy(pane, option));
     button.classList.toggle("picked", picked(pane, option));
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
@@ -1553,7 +1554,7 @@ function renderLinks(el, links, chevron = false, changes = {}) {
     anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
-    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`, el.id === "ask-link" ? {} : { from: prs.merge(facts.get(link)), acts: prs.below(facts.get(link)) }); // a question has its own answers
+    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`, el.id === "ask-link" ? { asked: true } : { from: prs.merge(facts.get(link)), acts: prs.below(facts.get(link)) }); // a question has its own answers
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
     text(anchor.querySelector("span"), plain(link.text || host));
@@ -2197,6 +2198,7 @@ document.addEventListener("click", (event) => {
 async function sendKeys(body, id = active) {
   if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
+  const read = readingOf(panes.find((p) => p.pane_id === id));
   sending = true;
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
@@ -2211,7 +2213,7 @@ async function sendKeys(body, id = active) {
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
-    else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
+    else if (body.question && error.status === 409) { refused.set(id, read); notice(OUTDATED); startState(); }
     // 403: a Dive's, which did not get past the daemon or the user's Cancel.
     else notice(error?.status === 403 ? `Nothing was sent: ${error.detail || "it was refused."}` : "Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
@@ -2243,6 +2245,16 @@ function isAnswered(pane) {
   if (pending && (pending.key !== questionKey(pane.question) || "since" in pending && pending.since !== pane.state_since)) pendingAnswers.delete(pane.pane_id);
   return pendingAnswers.get(pane.pane_id) || null;
 }
+// A one-key answer goes only to the question as it was read (/send checks `fp`), so once the pane
+// has moved past that reading its answers wait for the next one: the daemon says so of input
+// since or a failed reread (`outdated`), and a refused answer says so of anything else.
+const OUTDATED = "This question is out of date. Check the pane.";
+function readingOf(pane) {
+  return JSON.stringify([pane?.birth, pane?.parsed_at, pane?.question?.fp]);
+}
+const outdated = (pane) => !!pane.question?.fp && (pane.question.outdated || refused.get(pane.pane_id) === readingOf(pane));
+// Why option `o` of a pane's card (answerOptions; its other buttons have no index) can't go now, or "".
+function answerWhy(pane, o) { return isAnswered(pane)?.note || (o.index >= 0 && outdated(pane) ? OUTDATED : sendBlock({ sending })); }
 // Whether a pane reads as Needs you: not while a tapped answer holds it. Its card keeps its
 // place (group, filter, list slot) for the hold, so the spinner stays under the finger.
 // Whether option `o` is the tapped one: its row by text, since a walk renumbers the list,
@@ -2259,7 +2271,7 @@ function badgeOf(pane) {
 }
 // Holds pane `id`'s card under `pending` at once, "Sending…" and not Needs you. The returned
 // settle(sent) ends the send: delivered, "Sent, waiting for the agent" until the pane's next
-// state or ANSWER_PENDING_MS (see there); not sent, the options are live again (the notice says why).
+// state or ANSWER_PENDING_MS (see there); not sent, the options are live again (the notice says why), but for a refused reading's (outdated).
 function hold(id, pending) {
   const frame = () => panes.find((p) => p.pane_id === id)?.frame;
   pending.note = "Sending…"; pendingAnswers.set(id, pending); render();
@@ -2284,7 +2296,7 @@ function hold(id, pending) {
 // offer (index -1) is sent as typed text plus Enter, as a text answer is.
 async function answer(id, option, index, offer = false) {
   const current = panes.find((p) => p.pane_id === id);
-  if (!(offer ? offersOf(current).includes(option) : current?.question && rawNeedsYou(current)) || isAnswered(current) || sending) return;
+  if (!(offer ? offersOf(current).includes(option) : current?.question && rawNeedsYou(current)) || answerWhy(current, { index })) return;
   const settle = hold(id, { key: questionKey(current.question), option, index, ...offer && { since: current.state_since } });
   // A cursor list answers to neither of the other two styles: the row's text and a
   // digit both land in the picker's search box. It needs a verified walk, and the walk

@@ -724,6 +724,28 @@ def test_failed_forced_reparse_still_retries(monkeypatch):
     assert state["question"] == {"prompt": "Proceed?"}, "and the card stays answerable"
 
 
+def test_a_failed_read_outdates_every_copy_of_the_card_until_a_good_one_replaces_it(monkeypatch):
+    """Its answers go grey now, by a held poll (nudge), not when the slowest pane lets the deck
+    publish; and no retry that reads the pane meanwhile makes the old card's live again."""
+    w, calls = _harness(monkeypatch, ["? Proceed?"])
+    good = {"pane_id": "%1", "activity": "waiting", "waiting_on": "user", "tool": "claude",
+            "events": [], "question": {"prompt": "Proceed?"}}
+    seq = _reads_then_fails(monkeypatch, calls, good)
+    pane = _Pane(current_command="node")
+    first = _tick(w, pane)
+    w.states = [dict(first)]
+    assert not w.outdated_by(first)
+    version = w.state_version()
+    kept = [_tick(w, pane, forced=True) for _ in range(2)][-1]
+    assert kept["question"] == good["question"]
+    assert w.outdated_by(kept) and w.outdated_by(w.states[0])
+    assert w.state_version() == version + 1  # told once
+    seq.append(good)
+    read = _tick(w, pane, forced=True)
+    assert w.pane_parse_valid("%1") and not w.outdated_by(read)
+    assert w.outdated_by(w.states[0])
+
+
 def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
     frame = ["Open this link"]
     w, _calls = _harness(monkeypatch, frame)

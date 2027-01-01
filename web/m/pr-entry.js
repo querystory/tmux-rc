@@ -2,7 +2,7 @@
 // what it does in a word) that opens in place on its impact, the screen before and after, and
 // its files, each opening on its changed lines. The same entry on the Pull requests page
 // (prs.js), in a pane's overview (app.js) and on a question that asks about one (sidebar.js).
-import { esc } from "/m/pane-model.js";
+import { esc, since } from "/m/pane-model.js";
 
 const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "wait", notlive: "" };
 const FILES = 8; // listed at once, the rest a tap away
@@ -58,7 +58,7 @@ export function outstanding({ state, why, threads, review, changes = [] }, words
     ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
-    [false, "CI: not in the export"]];
+    [false, "CI: unknown"]];
   // The state's why first, unless a line below says it already (pull_requests.status words them alike).
   return lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
@@ -100,6 +100,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     return `<p class="muted">${esc(footprint(p))}${link}</p>${p.changed.slice(0, FILES).map(row).join("")}${rest.length ? `<details class="pr-rest" data-k="/rest"><summary>${rest.length} more files</summary>${rest.map(row).join("")}</details>` : ""}${left && p.changed.length ? `<p class="muted">${left} more, not listed here</p>` : ""}`;
   }
   // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves under what is outstanding once opened (`acts`, which then replace `from`).
+  // `asked`: on a question, whose words have their own age: it says how old its state is, not when it was touched.
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
@@ -110,7 +111,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
     return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
-      <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
+      <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: unknown · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
   // anew makes another, and must not shut the file being read.
@@ -123,7 +124,8 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     node.classList.add("pr-entry");
     html(node, draw(p, open.has(node._fold), own));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
-    text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
+    const asOf = Math.min(p.read_at || 0, p.stale ?? Infinity); // the older of the export and a clone that can't be fetched
+    text(node.querySelector(".pr-wait"), own.asked ? asOf ? `as of ${since({ state_since: asOf })}` : "age unknown" : p.since ? span(Date.now() / 1000 - p.since) : "");
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
@@ -162,7 +164,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
     for (const key of links) {
-      const p = found.get(key), full = p && Object.keys(p.size).length ? p : null;
+      const p = found.get(key), full = p && Object.keys(p.size).length ? { ...p, read_at: data.read_at } : null;
       known.set(key, { p: full || (data?.complete ? null : known.get(key).p ?? (data ? undefined : null)), until: Date.now() + (!data || data.complete ? KEPT_MS : FIRST_MS) });
     }
     repaint();

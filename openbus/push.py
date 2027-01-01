@@ -420,7 +420,8 @@ def held_question(watcher, pane_id: str, fingerprint: str) -> tuple[dict, str]:
         raise ValueError("pane state is temporarily unavailable")
     pane = next((dict(s) for s in watcher.states if s.get("pane_id") == pane_id), None)
     birth = watcher.pane_birth(pane_id)
-    if pane is None or contract(pane, birth)[0] != fingerprint:
+    if (pane is None or contract(pane, birth)[0] != fingerprint
+            or watcher.outdated_by(pane)):
         raise ValueError("the pending question has changed")
     if not birth:
         raise ValueError("the pane has changed")
