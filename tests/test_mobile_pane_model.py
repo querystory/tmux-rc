@@ -560,7 +560,7 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functionNames = ["updateComposer", "sendWhy", "sendKeys", "readingOf", "compose", "leaveMissingPane"];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
