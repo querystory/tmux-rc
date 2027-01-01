@@ -209,6 +209,8 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     const entry = page.locator("#ask-link .pr-entry");
     await entry.waitFor();
     assert.equal(await entry.count(), 1);
+    assert.equal(await entry.locator(".pr-wait").textContent(), "as of 4m"); // how old its state is, beside how old the question is
+    assert.match(await page.locator("#activity").textContent(), /^Needs you · \d+m$/);
     assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers

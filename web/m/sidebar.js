@@ -256,7 +256,7 @@ export function setupSidebar(ctx) {
     const answered = ctx.answered(p);
     const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
     const about = (asks ? askPrs(p) : []).flatMap((pr) => ctx.prEntries.at(pr.href) || []);
-    reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
+    reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`, { asked: true }));
     const named = asks && askLink(p), link = named && !about.some((pr) => pr.url.toLowerCase() === named.href.toLowerCase()) && named;
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
@@ -283,7 +283,7 @@ export function setupSidebar(ctx) {
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
       else text(el, label);
       el.title = o.reply || o.snooze || o.wake ? "" : label;
-      block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
+      block(el, o.part === "copy" || o.snooze || o.wake ? "" : ctx.answerWhy(p, o));
       el.classList.toggle("picked", !o.reply && !o.snooze && !o.wake && o.part !== "copy" && ctx.picked(p, o));
     });
     paint(node.querySelector(".sb-replies"), items);

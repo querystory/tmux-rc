@@ -66,3 +66,42 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
     assert.equal(await page.evaluate(() => window.said.includes("Sent")), !left);
   }
 });
+
+// A one-key answer belongs to one reading of its question (`fp`). What is known to be past that
+// reading is greyed and says why on a tap, on the list's card, the sidebar's and the pane's alike.
+for (const [where, viewport, hash, buttons] of [["the list", demo?.PHONE, "#filter=attention", "#pane-list .sb-replies button"],
+  ["the sidebar", demo?.WIDE, "", "#side-list .sb-replies button"], ["the pane", demo?.PHONE, "#pane=%2548", "#options button"]])
+  demoTest(`an answer to a question that has changed can't be tapped again: ${where}`, async (api) => {
+    const sent = [];
+    let version = 1000, parsed_at = 1, question = { answer_style: "menu", fp: "a:1:b", outdated: false };
+    const page = await api.open({ ...viewport, height: 1400 }, "light", hash, undefined, async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const state = await (await fetch(`${api.base}/api/state`)).json(), pane = state.panes.find((p) => p.pane_id === "%48");
+        Object.assign(pane, { parsed_at }); Object.assign(pane.question, question);
+        await new Promise((done) => setTimeout(done, 100));
+        await route.fulfill({ json: { ...state, version: ++version } }).catch(() => {});
+      });
+      await page.route("**/api/panes/*/send", (route) => { sent.push(route.request().postDataJSON().question); return route.fulfill({ status: 409, json: { detail: "the pending question has changed" } }); });
+    });
+    const answer = page.locator(buttons, { hasText: "Merge both" });
+    const reads = (grey) => page.waitForFunction(([buttons, grey]) => [...document.querySelectorAll(buttons)].filter((b) => /Merge both|Just #413/.test(b.textContent)).map((b) => b.getAttribute("aria-disabled")).join() === `${grey},${grey}`, [buttons, grey]);
+    const tapSays = async () => {
+      await page.evaluate(() => { document.querySelector("#notice").textContent = ""; });
+      await page.waitForTimeout(600); // what the notice pushed down is back, and takes taps again (live-lists.js)
+      await answer.click({ force: true });
+      assert.match(await page.textContent("#notice"), /^The pane has moved on since this question was read/);
+    };
+    await reads(false); await page.waitForTimeout(3500); // its pull requests are in: the card is still
+    await answer.click();
+    await page.waitForSelector("#notice:not([hidden])");
+    await reads(true); await page.waitForTimeout(400); // more polls of the same reading
+    await reads(true); await tapSays();
+    assert.deepEqual(sent, ["a:1:b"]);
+    parsed_at = 2; // read again, the same question: live, as an unchanged one must be
+    await reads(false);
+    question = { ...question, outdated: true }; // input since, from anywhere: greyed before any tap
+    await reads(true); await tapSays();
+    question = { answer_style: "menu", fp: "c:2:d", outdated: false };
+    await reads(false);
+    assert.equal(sent.length, 1);
+  });
