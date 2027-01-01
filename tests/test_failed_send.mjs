@@ -89,7 +89,7 @@ for (const [where, viewport, hash, buttons] of [["the list", demo?.PHONE, "#filt
       await page.evaluate(() => { document.querySelector("#notice").textContent = ""; });
       await page.waitForTimeout(600); // what the notice pushed down is back, and takes taps again (live-lists.js)
       await answer.click({ force: true });
-      assert.match(await page.textContent("#notice"), /^The pane has moved on since this question was read/);
+      assert.match(await page.textContent("#notice"), /^This question is out of date/);
     };
     await reads(false); await page.waitForTimeout(3500); // its pull requests are in: the card is still
     await answer.click();

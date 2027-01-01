@@ -2248,7 +2248,7 @@ function isAnswered(pane) {
 // A one-key answer goes only to the question as it was read (/send checks `fp`), so once the pane
 // has moved past that reading its answers wait for the next one: the daemon says so of input
 // since (`outdated`), and a refused answer says so of anything else.
-const OUTDATED = "The pane has moved on since this question was read. Check the pane, or wait for the new question.";
+const OUTDATED = "This question is out of date. Check the pane.";
 function readingOf(pane) {
   return JSON.stringify([pane?.birth, pane?.parsed_at, pane?.question?.fp]);
 }
