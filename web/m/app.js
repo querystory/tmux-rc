@@ -2249,7 +2249,9 @@ function isAnswered(pane) {
 // has moved past that reading its answers wait for the next one: the daemon says so of input
 // since (`outdated`), and a refused answer says so of anything else.
 const OUTDATED = "The pane has moved on since this question was read. Check the pane, or wait for the new question.";
-function readingOf(pane) { return JSON.stringify([pane?.birth, pane?.parsed_at, pane?.question?.fp]); }
+function readingOf(pane) {
+  return JSON.stringify([pane?.birth, pane?.parsed_at, pane?.question?.fp]);
+}
 const outdated = (pane) => !!pane.question?.fp && (pane.question.outdated || refused.get(pane.pane_id) === readingOf(pane));
 // Why option `o` of a pane's card (answerOptions; its other buttons have no index) can't go now, or "".
 function answerWhy(pane, o) { return isAnswered(pane)?.note || (o.index >= 0 && outdated(pane) ? OUTDATED : sendBlock({ sending })); }
