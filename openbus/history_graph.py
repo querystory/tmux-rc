@@ -19,11 +19,13 @@ from . import accounts, agent_history, transcript
 from .worktrees import _git
 
 CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
-_RECONCILED = [0.0]  # graph(): when it last brought the index up to date
-_RECONCILING = threading.Lock()  # and a request meanwhile waits for it, never reads it half done
+_RECONCILED = [0.0]  # graph(): when it last started bringing the index up to date
+_RECONCILING = threading.Lock()  # held by that run, in the background: one at a time
+LATEST = 30  # the 1d range reaches back to this many sessions you typed into
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
+@functools.cache  # per request: sessions() clears it, as a folder may come or go
 def _repo(cwd: str) -> tuple[str, str, set[str]] | None:
     """(git common dir, name, origins) of the repository a session ran in, a worktree folded
     into its own; a folder that is gone asks its nearest surviving parent. None outside any."""
@@ -194,16 +196,23 @@ def _root(e: dict, by_sid: dict) -> dict:
     return root
 
 
-def sessions(days: float) -> list[dict]:
+def sessions(days: float) -> tuple[float, list[dict]]:
     """A circle per session active in the last `days`, from the index, except that headless
     runs (Codex's exec, Claude's -p) and their subagents fold into one circle per repository,
     branch, tool and account, else PR, else one for the rest: a loop of review passes is one
     job, as a CI chart folds one job's runs. Size is the transcripts' bytes, mostly tool
-    output: the nearest thing on disk to work."""
+    output: the nearest thing on disk to work. With them, the window's start: a day reaches
+    back to the LATEST-th session you typed into, so a quiet day still shows your recent work."""
+    _repo.cache_clear()
     since = time.time() - days * 86400
     entries = sorted(agent_history._entries(), key=lambda e: e["entry"])  # noqa: SLF001
     by_sid = {(e.get("harness"), e.get("session_id")): e for e in entries}
     when = agent_history._when  # noqa: SLF001
+    if days == 1:
+        tops = sorted((e for e in entries if not e.get("parent_session")),
+                      key=lambda e: when(e.get("last_active")), reverse=True)
+        last = next(itertools.islice((e for e in tops if not _headless(e)), LATEST - 1, None), {})
+        since = min(since, when(last.get("last_active")) or since)
     recent = [e for e in entries if when(e.get("last_active")) >= since]
     roots = {id(e): _root(e, by_sid) for e in recent}
     known = collections.defaultdict(set)  # {origin: {(common dir, name)}} of every checkout
@@ -238,7 +247,7 @@ def sessions(days: float) -> list[dict]:
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
         loop["last"] = max(loop["last"], n["last"])
         loop["keys"] |= n["keys"]
-    return out
+    return since, out
 
 
 def _edges(nodes: list[dict]) -> collections.Counter:
@@ -289,18 +298,26 @@ def pane_costs(states) -> dict[str, float]:
     return out
 
 
+def _reconcile() -> None:
+    """Bring the index up to date: Codex sessions reach it no other way."""
+    try:
+        own = os.path.realpath(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        others = dict.fromkeys(os.path.realpath(h) for h in accounts.codex_homes())
+        for home in [None, *(h for h in others if h != own)]:
+            agent_history.reconcile(home)  # the daemon's own home, then each other account
+    finally:
+        _RECONCILING.release()
+
+
 def graph(days: float, costs: dict | None = None) -> dict:
-    """Each session's repository, size and who started it, and the links between them. The
-    index is brought up to date at most every ten minutes first: Codex sessions reach it no
-    other way. A session with no cost on record sends none, never $0."""
-    with _RECONCILING:
-        if time.time() - _RECONCILED[0] > 600:
-            own = os.path.realpath(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-            others = dict.fromkeys(os.path.realpath(h) for h in accounts.codex_homes())
-            for home in [None, *(h for h in others if h != own)]:
-                agent_history.reconcile(home)  # the daemon's own home, then each other account
-            _RECONCILED[0] = time.time()
-    nodes, costs = sessions(days), costs or {}
+    """Each session's repository, size and who started it, the links between them, and where
+    the window starts. At most every ten minutes the index is brought up to date in the
+    background, which takes up to a minute: this answers from it as it is, and the next
+    request sees the update. A session with no cost on record sends none, never $0."""
+    if time.time() - _RECONCILED[0] > 600 and _RECONCILING.acquire(blocking=False):
+        _RECONCILED[0] = time.time()
+        threading.Thread(target=_reconcile, daemon=True).start()
+    (since, nodes), costs = sessions(days), costs or {}
     index = {n["id"]: i for i, n in enumerate(nodes)}
     keep = ("title", "repo", "size", "steered", "runs", "messages", "last", "tool", "account",
             "account_dir")
@@ -311,4 +328,4 @@ def graph(days: float, costs: dict | None = None) -> dict:
                 "parent": index.get(n["parent"], -1),
                 "branch": next((k[2] for k in sorted(n["keys"]) if k[0] == "branch"), "")}
                 for n in nodes],
-            "links": [[index[a], index[b]] for a, b in _edges(nodes)]}
+            "links": [[index[a], index[b]] for a, b in _edges(nodes)], "since": since}

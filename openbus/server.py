@@ -90,6 +90,7 @@ from fastapi.responses import (  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError  # noqa: E402
+from pydantic_core import to_json  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 
 from . import (  # noqa: E402
@@ -1037,10 +1038,10 @@ def dismiss_restore(body: RestoreBody, request: Request):
 
 
 def _encoded(data) -> bytes:
-    """The JSON of a big answer, made on the thread that calls this. FastAPI walks what a
-    handler returns on the event loop, in Python, and every other request waits for that."""
-    return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
-                      default=jsonable_encoder).encode()
+    """Compact UTF-8 JSON via pydantic_core (Rust), skipping FastAPI's Python
+    jsonable_encoder walk on large responses (/api/state, /api/digest, /api/history).
+    Non-finite floats serialize as JSON null rather than invalid NaN/Infinity tokens."""
+    return to_json(data, fallback=jsonable_encoder, inf_nan_mode="null")
 
 
 @app.get("/api/history")

@@ -38,7 +38,7 @@ const keep = (key, v) => { try { localStorage.setItem(key, v); } catch {} return
 let within = kept(IDLE_KEY, IDLE_PICKS, '3d');
 export const idleWithin = v => v ? (within = keep(IDLE_KEY, v)) : within;
 // Live (the panes now) or History (your sessions, history-graph.js), and History's range, per device.
-let mode = kept('tmuxrc-graph-mode', ['Live', 'History'], 'Live'), days = kept('tmuxrc-graph-days', IDLE_PICKS, '7d');
+let mode = kept('tmuxrc-graph-mode', ['Live', 'History'], 'Live'), days = kept('tmuxrc-graph-days', IDLE_PICKS, '1d');
 // What the sessions picture's top row breaks down by: one or more of who, account and tool.
 let top = (() => { try { const v = (localStorage.getItem('tmuxrc-graph-top') || '').split(',').filter(d => hist.TOPS.some(t => t[0] === d)); return v.length ? v : ['who']; } catch { return ['who']; } })();
 // The top-row menu: a checkbox per dimension, staying open while several are ticked; the last
