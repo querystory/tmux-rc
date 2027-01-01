@@ -1181,7 +1181,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             # Input since the parse, or a failed reread: claim_question would refuse, so the
             # app greys the answers.
-            outdated = (not w.pane_parse_valid(s["pane_id"])
+            outdated = (s["question"].get("outdated", False)
                         or w.pane_input_generation(s["pane_id"]) != s.get("input_generation", 0))
             s["question"] = {**s["question"], "fp": fp, "outdated": outdated}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.

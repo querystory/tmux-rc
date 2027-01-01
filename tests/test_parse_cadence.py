@@ -580,7 +580,8 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     now[0] = 1050.0
     frame[0] = "? Do you want to proceed?  1. Yes  2. No  3. Later"
     state = _tick(w, pane)
-    assert state["question"] == good["question"], "the answer affordance must survive"
+    kept = {**good["question"], "outdated": True}  # shown, but no reading of this screen
+    assert state["question"] == kept, "the answer affordance must survive"
     assert state["waiting_on"] == "user" and state["activity"] == "waiting"
     assert state["headline"] == good["headline"] and state["tool"] == "claude"
     # Still live fields, re-stamped from tmux rather than frozen with the old card.
@@ -592,7 +593,7 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     now[0] = 1100.0
     frame[0] = "? Use the browser too?  1. Yes  2. No"
     for _ in range(W.PARSE_RETRIES):
-        assert state["question"] == good["question"]
+        assert state["question"] == kept
         state = _tick(w, pane)
     assert state["question"] is None and state["waiting_on"] is None
     assert state["activity"] == "unknown" and state["headline"] == good["headline"]
@@ -638,7 +639,7 @@ def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
     for text in ("Run it?  1. Yes  2. No", "Run it?  1. Yes  2. No  3. Later"):
         frame[0] = text
         state = _tick(w, pane)
-    assert state["activity"] == "waiting" and state["question"] == ask
+    assert state["activity"] == "waiting" and state["question"] == {**ask, "outdated": True}
     # Answered: its words gone through every retry, the question retires and the open
     # turn is running, not unknown.
     frame[0] = "• Running it now.\n› Ask Codex to do anything"
@@ -721,7 +722,7 @@ def test_failed_forced_reparse_still_retries(monkeypatch):
     assert calls["n"] == 2 and forced["parsed_at"] > first
     state = _tick(w, pane)
     assert calls["n"] == 3, "a failed forced reparse must leave the screen unread"
-    assert state["question"] == {"prompt": "Proceed?"}, "and the card stays answerable"
+    assert state["question"] == {"prompt": "Proceed?", "outdated": True}, "and the card stays"
 
 
 def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):

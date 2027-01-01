@@ -2504,6 +2504,10 @@ class Watcher:
                 and replacement_tool != previous_tool
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
+            # Shown, not answerable until read again. On the card itself: a retry that
+            # succeeds must not vouch for the buttons of a card it has yet to replace.
+            if isinstance(state.get("question"), dict):
+                state["question"] = {**state["question"], "outdated": True}
             state.pop("offers", None)
             if offers:
                 state["offers"] = offers

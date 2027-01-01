@@ -696,10 +696,11 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     assert sent == []
     _screen[0] = box("sleep 10s")
     assert token("outdated") is False
-    watcher.parse_valid = False  # the reread after a refusal failed: still the old question
+    # Its reread failed, and the retry that read the pane has yet to publish its own card.
+    watcher.states[0]["question"]["outdated"] = True
     assert token("outdated") is True
     assert tap(token()).status_code == 409
-    watcher.parse_valid = True
+    del watcher.states[0]["question"]["outdated"]
     assert tap(token()).status_code == 200
     assert sent == ["1"]
     assert token("outdated") is True  # known before a tap: the app greys the answers

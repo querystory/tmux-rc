@@ -425,8 +425,8 @@ def held_question(watcher, pane_id: str, fingerprint: str) -> tuple[dict, str]:
     if not birth:
         raise ValueError("the pane has changed")
     question = pane.get("question")
-    if not isinstance(question, dict):
-        raise ValueError("the pending question has changed")  # noqa: TRY004
+    if not isinstance(question, dict) or question.get("outdated"):  # its reread failed
+        raise ValueError("the pending question has changed")
     return question, birth
 
 
