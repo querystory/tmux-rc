@@ -734,16 +734,16 @@ def test_a_failed_read_outdates_every_copy_of_the_card_until_a_good_one_replaces
     pane = _Pane(current_command="node")
     first = _tick(w, pane)
     w.states = [dict(first)]
-    assert not w.answers_outdated(first)
+    assert not w.outdated_by(first)
     version = w.state_version()
     kept = [_tick(w, pane, forced=True) for _ in range(2)][-1]
     assert kept["question"] == good["question"]
-    assert w.answers_outdated(kept) and w.answers_outdated(w.states[0])
+    assert w.outdated_by(kept) and w.outdated_by(w.states[0])
     assert w.state_version() == version + 1  # told once
     seq.append(good)
     read = _tick(w, pane, forced=True)
-    assert w.pane_parse_valid("%1") and not w.answers_outdated(read)
-    assert w.answers_outdated(w.states[0])
+    assert w.pane_parse_valid("%1") and not w.outdated_by(read)
+    assert w.outdated_by(w.states[0])
 
 
 def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):

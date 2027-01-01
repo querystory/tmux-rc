@@ -1179,7 +1179,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
-            s["question"] = {**s["question"], "fp": fp, "outdated": w.answers_outdated(s)}
+            s["question"] = {**s["question"], "fp": fp, "outdated": w.outdated_by(s) != 0}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all

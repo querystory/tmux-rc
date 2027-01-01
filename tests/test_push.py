@@ -64,7 +64,7 @@ class Watcher:
     def pane_input_generation(self, pane_id):
         return self.input_generations.get(pane_id, 0)
 
-    answers_outdated = RealWatcher.answers_outdated
+    outdated_by = RealWatcher.outdated_by
 
     @property
     def _failed_reads(self):
