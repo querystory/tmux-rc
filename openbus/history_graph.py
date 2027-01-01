@@ -318,6 +318,7 @@ def graph(days: float, costs: dict | None = None) -> dict:
     if time.time() - _RECONCILED[0] > 600 and _RECONCILING.acquire(blocking=False):
         _RECONCILED[0] = time.time()
         threading.Thread(target=_reconcile, daemon=True).start()
+    refreshing = _RECONCILING.locked()  # before the read: a run that ends during it may be missed
     (since, nodes), costs = sessions(days), costs or {}
     index = {n["id"]: i for i, n in enumerate(nodes)}
     keep = ("title", "repo", "size", "steered", "runs", "messages", "last", "tool", "account",
@@ -331,4 +332,4 @@ def graph(days: float, costs: dict | None = None) -> dict:
                 for n in nodes],
             "links": [[index[a], index[b]] for a, b in _edges(nodes)]} | (
                 {"since": since} if since else {}) | (
-                {"refreshing": True} if _RECONCILING.locked() else {})
+                {"refreshing": True} if refreshing else {})

@@ -15,7 +15,7 @@ const most = (xs, f) => xs.reduce((m, x) => Math.max(m, f(x)), -Infinity);
 const usd = n => n.cost == null ? 'no cost data' : `$${n.cost.toFixed(n.cost >= 100 ? 0 : 2)}`;
 const named = n => n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session');
 const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
-const clock = t => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+export const clock = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 // A day that reaches back further, to your 30th latest session, says from when.
 const from = data => data.since ? `since ${clock(data.since * 1e3)}` : '';
 const span = (data, days) => from(data) || (days === 'All' ? 'in all saved history' : `in the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`);
@@ -24,19 +24,19 @@ const span = (data, days) => from(data) || (days === 'All' ? 'in all saved histo
 // every few seconds. `redraw` runs when it lands; one that failed is tried again a minute later.
 // The last answer is saved too, so a reload or relaunch draws it at once while it refreshes.
 const got = {}, saved = days => `tmuxrc-history-${days}`;
-const restore = days => { try { const { when, text } = JSON.parse(localStorage.getItem(saved(days))); return { at: when, when, text, data: check(text) }; } catch { return { at: 0 }; } };
+const restore = days => { try { const { when, text, pending } = JSON.parse(localStorage.getItem(saved(days))); return { at: when - (pending ? 54e4 : 0), when, text, pending, data: check(text) }; } catch { return { at: 0 }; } };
 export function load(days, redraw) {
   const g = got[days] ||= { ...restore(days), waiting: new Set() };
   if (!g.busy && Date.now() - g.at > 6e5) { g.busy = true; fetchRange(days, g); }
   if (g.busy) g.waiting.add(redraw); // each screen (one function apiece) that asked meanwhile hears when it lands
   return g.data;
 }
-const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
+const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? (g.next = r.headers.has('X-Refreshing'), r.text()) : null)
   .then(text => text === g.text || Object.assign(g, { data: check(text), text })) // an unchanged answer keeps its object: nothing redraws
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
   .then(ok => {
-    if (ok) try { localStorage.setItem(saved(days), JSON.stringify({ when: g.when = Date.now(), text: g.text })); } catch { /* full: this page's copy still serves */ }
-    Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok && !g.data.refreshing ? 0 : 54e4) }); // a read mid-reconcile is asked again in a minute
+    if (ok) try { g.pending = g.next; localStorage.setItem(saved(days), JSON.stringify({ when: g.when = Date.now(), text: g.text, pending: g.pending })); } catch { /* full: this page's copy still serves */ }
+    Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok && !g.pending ? 0 : 54e4) }); // a read mid-reconcile is asked again in a minute
     const calls = [...g.waiting];
     g.waiting.clear(); calls.forEach(f => f());
   });
@@ -54,7 +54,7 @@ export const retry = days => { if (got[days]) got[days].at = 0; };
 export const retryButton = days => got[days]?.failed ? ' <button class="fg-retry" type="button">Try again</button>' : '';
 // What the card's line and the view say of the range: its counts, or why there are none, and
 // whether what it shows is older than a refresh, from a failed one or a saved copy.
-export const stale = days => { const g = got[days]; return g?.data && (g.failed || Date.now() - g.when > 6e5) ? `${g.failed ? 'Could not refresh' : 'Refreshing'}: showing earlier results from ${clock(g.when)}` : ''; };
+export const stale = days => { const g = got[days]; return g?.data && (g.failed || g.pending || Date.now() - g.when > 6e5) ? `${g.failed ? 'Could not refresh' : 'Refreshing'}: showing earlier results from ${clock(g.when)}` : ''; };
 export const summary = (data, days) => (!data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
   : !data.sessions.length ? `No agent sessions ${span(data, days)}`
   : `${runs(data.sessions)} sessions ${span(data, days)} · you typed into ${data.sessions.filter(s => s.steered).length}`) + (stale(days) ? ` (${stale(days).toLowerCase()})` : '');

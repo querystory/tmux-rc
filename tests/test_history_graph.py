@@ -9,8 +9,9 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import Response
 
-from openbus import agent_history, history_graph
+from openbus import agent_history, history_graph, server
 
 REPOS = ("widgets", "gadgets", "garden-planner", "recipe-box")
 TASKS = ("Fix the login form", "Add dark tiles", "Speed up search", "Write the import guide",
@@ -277,6 +278,8 @@ def test_a_stale_index_is_reconciled_in_the_background_one_run_at_a_time(tmp_pat
     g = history_graph.graph(7)  # answered while it still runs, and says so
     assert len(g["sessions"]) == 1 and g["refreshing"]
     assert started.wait(5) and history_graph._RECONCILING.locked()
+    reply = Response()  # the app hears it in a header, so an unchanged body stays the same
+    assert "refreshing" not in server.get_history_graph(reply, 7) and reply.headers["X-Refreshing"]
     history_graph._RECONCILED[0] = 0.0  # even due again, a second run waits for the first
     history_graph.graph(7)
     done.set()
