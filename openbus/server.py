@@ -75,6 +75,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
     )
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
     PlainTextResponse,
@@ -85,6 +86,7 @@ from fastapi.responses import (  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints  # noqa: E402
+from pydantic_core import to_json  # noqa: E402
 
 from . import (  # noqa: E402
     accounts,
@@ -128,6 +130,7 @@ from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .scratch_watch import ScratchIndex  # noqa: E402
+from .spend import SOURCES, Spend, session_of  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -784,7 +787,8 @@ async def no_cache(request, call_next):
     # phone can't reach (#174). Make same-host redirects path-only.
     base = str(request.base_url)
     if resp.headers.get("location", "").startswith(base):
-        resp.headers["location"] = "/" + resp.headers["location"][len(base):]
+        # One slash: a path asked for as //host/... must not come back naming that host.
+        resp.headers["location"] = "/" + resp.headers["location"][len(base):].lstrip("/")
     # Byte size for the live stream, so the payload cost is visible when debugging.
     # DEBUG, not INFO: a busy pane (or several viewers) emits back-to-back responses
     # and this would drown the normal INFO log. endswith, not substring, so it can't
@@ -970,6 +974,13 @@ def dismiss_restore(body: RestoreBody, request: Request):
     return {"ok": True}
 
 
+def _encoded(data) -> bytes:
+    """Compact UTF-8 JSON via pydantic_core (Rust), skipping FastAPI's Python
+    jsonable_encoder walk on large responses (/api/state, /api/digest, /api/history).
+    Non-finite floats serialize as JSON null rather than invalid NaN/Infinity tokens."""
+    return to_json(data, fallback=jsonable_encoder, inf_nan_mode="null")
+
+
 @app.get("/api/history")
 def get_history(window: str = "24h", lead: str | None = None, before: float | None = None):
     """`before` (epoch ms) ends the range there instead of now, so a client can page back."""
@@ -978,10 +989,11 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
         raise HTTPException(400, "before is a finite, non-negative time in epoch milliseconds")
     now = None if before is None else min(before / 1000, time.time())  # a future cutoff is now
     try:
-        return history.query(window, lead=lead, now=now)
+        data = history.query(window, lead=lead, now=now)
     except ValueError:
         raise HTTPException(400, "window and lead are all, or a count of hours or days "
                                  "(24h, 7d) up to 90 days") from None
+    return Response(_encoded(data), media_type="application/json")
 
 
 class GoalBody(BaseModel):
@@ -1016,6 +1028,28 @@ def get_history_graph(days: float = 7):
     watcher = getattr(app.state, "watcher", None)
     return history_graph.graph(min(max(days, 0.01), 3650),
                                history_graph.pane_costs(list(watcher.states) if watcher else []))
+
+
+_spend = Spend()
+
+
+@app.get("/api/usage/sessions")
+def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa: A002 - the query's name
+    """Which sessions the plan usage of the Claude or Codex account signed in at `dir` came
+    from, between two epoch-ms times (openbus/spend.py)."""
+    if provider not in SOURCES:
+        raise HTTPException(400, "only Claude and Codex accounts have usage by session")
+    if until <= since:
+        raise HTTPException(400, "until must be after since")
+    homes = next((homes for (tool, _), a in app.state.usage.accounts.items() if tool == provider
+                  and canonical(dir) in (homes := [str(h) for h in a["homes"]])), None)
+    if homes is None:
+        raise HTTPException(400, f"not a configured {provider} account's dir")
+    found = _spend.report(provider, homes, since, until)
+    # The pane each is open in: the one whose card was last read from its transcript.
+    panes = {session_of(name): s["pane_id"] for s in app.state.watcher.states
+             if (name := (s.get("turn") or "").partition(":")[0]).endswith(".jsonl")}
+    return {**found, "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
 
 
 def _adc_launcher(command: str) -> bool:
@@ -1161,7 +1195,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
-    return {
+    return Response(_encoded({
         "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
         # This machine first, then each peer and whether it answers; one machine: none.
         "machines": fleet.machines(host) if fleet else [],
@@ -1183,7 +1217,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
-    }
+    }), media_type="application/json")
 
 
 @app.get("/api/push/config")
@@ -1250,7 +1284,8 @@ def get_digest():
     the server-side event log on demand); this returns the whole picture in one shot:
     headline, activity, idle time,
     pending question, the LLM idle-summary, and the recent timestamped event history."""
-    return {"panes": app.state.watcher.digest()}
+    return Response(_encoded({"panes": app.state.watcher.digest()}),
+                    media_type="application/json")
 
 
 @app.get("/api/panes/{pane_id}/events")

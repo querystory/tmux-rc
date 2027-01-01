@@ -7,10 +7,11 @@ from openbus.browser_security import BrowserOriginMiddleware
 from tests.helpers import admit
 
 
-def request(monkeypatch, headers=(), *, kind="http", method="POST", configured=""):
+def request(monkeypatch, headers=(), *, kind="http", method="POST", path="/api/x",
+            configured=""):
     monkeypatch.setenv("TMUXRC_ALLOWED_ORIGINS", configured)
     monkeypatch.setenv("TMUXRC_PORT", "18030")
-    return admit(BrowserOriginMiddleware, headers, type=kind, method=method)
+    return admit(BrowserOriginMiddleware, headers, type=kind, method=method, path=path)
 
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])
@@ -49,9 +50,15 @@ def test_browser_metadata_without_origin_fails_closed(monkeypatch, site):
     assert not calls and sent[0]["status"] == 403
 
 
-@pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
-def test_read_requests_are_unchanged(monkeypatch, method):
-    assert request(monkeypatch, [("origin", "null")], method=method)[0] == ["dispatched"]
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_another_site_may_open_a_page_but_not_ask_the_api(monkeypatch, method):
+    for headers in ([("origin", "null")], [("sec-fetch-site", "cross-site")],
+                    [("sec-fetch-site", "same-site")]):
+        calls, sent = request(monkeypatch, headers, method=method)
+        assert not calls and sent[0]["status"] == 403
+        assert request(monkeypatch, headers, method=method, path="/m/")[0] == ["dispatched"]
+    for site in ("same-origin", "none"):  # the app's own fetches and links; a typed address
+        assert request(monkeypatch, [("sec-fetch-site", site)], method=method)[0] == ["dispatched"]
 
 
 def test_broken_origin_configuration_fails_closed(monkeypatch):
