@@ -92,10 +92,10 @@ export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">
 // opened one stays where it was scrolled to, and the keyboard on what it was on.
 const spot = (el) => [el.tagName, el.className, el.getAttribute("href"), el.dataset.act, el.closest("details")?.dataset.k].join(" ");
 export function keepPlace(node, change) {
-  const tops = [...node.querySelectorAll(".pr-body")].map((body) => [body.parentElement, body.scrollTop]).filter(([, top]) => top);
+  const tops = [...node.querySelectorAll(".pr-row, .pr-body")].map((box) => [box.parentElement, `.${box.className}`, box.scrollTop]).filter(([,, top]) => top);
   const at = node.contains(document.activeElement) && document.activeElement, entry = at && at.closest(".pr-entry"), on = entry && spot(at);
   change();
-  for (const [el, top] of tops) el.querySelector(".pr-body")?.scrollTo(0, top);
+  for (const [el, box, top] of tops) el.querySelector(box)?.scrollTo(0, top);
   if (entry && document.activeElement !== at) (at.isConnected ? at : [...entry.querySelectorAll("a, button, summary")].find((el) => spot(el) === on))?.focus({ preventScroll: true });
 }
 
@@ -114,7 +114,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
-    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
+    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${isOpen ? "Close " : ""}${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
       <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${TONE[c] || ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
@@ -135,11 +135,11 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     keepPlace(node, () => {
       html(node, draw(p, open.has(node._fold), own));
       for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
+      own.after?.(node); // its links are whole by then
     });
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
-    own.after?.(node);
   }
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");

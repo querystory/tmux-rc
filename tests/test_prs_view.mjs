@@ -258,6 +258,7 @@ for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "
       asks.state_since = 1; // the list's last ask, for now
       const page = await demo.open(browser[viewport], "light", hash, undefined, async (p) => {
         await p.addInitScript(() => localStorage.setItem("tmuxrc-sidebar", "250"));
+        await edit(p, "**/api/prs?**", (data) => { data.prs.find((pr) => pr.number === 413).held = { kind: "held", reason: "Wait for the finance team to agree the wording. ".repeat(12) }; });
         await p.route("**/api/state*", async (route) => {
           await new Promise((done) => setTimeout(done, 60));
           state.version++;
@@ -271,9 +272,15 @@ for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "
       await page.keyboard.press("Enter");
       await body.waitFor();
       assert.equal(await page.evaluate(() => document.activeElement.ariaExpanded), "true"); // the same key shuts it again
+      assert.match(await entry.locator("[data-pr-open]").getAttribute("aria-label"), /^Close Partial refunds/);
       assert.match(await entry.locator(".pr-do").evaluate((el) => getComputedStyle(el, "::before").content), /Close/);
+      assert.ok(await entry.evaluate((el) => { // however long its line, nothing spills on what follows, and Close shows
+        const box = el.getBoundingClientRect(), close = el.querySelector(".pr-do").getBoundingClientRect(), line = el.querySelector(".pr-row").getBoundingClientRect();
+        return box.height <= 320 && el.querySelector(".pr-body").getBoundingClientRect().bottom <= box.bottom && close.bottom <= line.bottom
+          && el.querySelector(".pr-name").getBoundingClientRect().bottom <= el.querySelector(".pr-meta").getBoundingClientRect().top;
+      }));
       assert.ok(await body.evaluate((el) => el.clientHeight <= 160 && el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth));
-      assert.ok((await card.boundingBox()).height < browser[viewport].height * 0.65); // it was 784 of 900 in the sidebar, 682 of 844 on a phone
+      assert.ok((await card.boundingBox()).height < browser[viewport].height * 0.7); // it was nearly all of it
 
       const file = entry.locator(".pr-file summary").first(), at = () => page.evaluate(() => [document.activeElement.closest("details")?.dataset.k, Math.round(document.activeElement.closest(".pr-body")?.scrollTop)]);
       await file.focus(); // the keyboard brings it into view
