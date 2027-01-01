@@ -16,8 +16,9 @@ const usd = n => n.cost == null ? 'no cost data' : `$${n.cost.toFixed(n.cost >= 
 const named = n => n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session');
 const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
 const clock = t => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-// A day reaches back to your 30th latest session, and says from when.
-const span = (data, days) => days === 'All' ? 'in all saved history' : days === '1d' && data.since ? `since ${clock(data.since * 1e3)}` : `in the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
+// A day that reaches back further, to your 30th latest session, says from when.
+const from = data => data.since ? `since ${clock(data.since * 1e3)}` : '';
+const span = (data, days) => from(data) || (days === 'All' ? 'in all saved history' : `in the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`);
 
 // One request per range, kept ten minutes: the index moves slowly, and a poll redraws the card
 // every few seconds. `redraw` runs when it lands; one that failed is tried again a minute later.
@@ -35,7 +36,7 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
   .then(ok => {
     if (ok) try { localStorage.setItem(saved(days), JSON.stringify({ when: g.when = Date.now(), text: g.text })); } catch { /* full: this page's copy still serves */ }
-    Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok ? 0 : 54e4) });
+    Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok && !g.data.refreshing ? 0 : 54e4) }); // a read mid-reconcile is asked again in a minute
     const calls = [...g.waiting];
     g.waiting.clear(); calls.forEach(f => f());
   });
@@ -339,7 +340,7 @@ export function hud(data, days, top = 'who') {
   const you = S.filter(s => s.steered), titled = S.map((s, i) => [s, i]).filter(([s]) => s.steered); // untitled ones too: the biggest may have no title
   const big = f => titled.reduce((a, x) => !a || f(x) > f(a) ? x : a, null), ages = S.map(s => Date.now() / 1000 - s.last);
   return {
-    stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
+    stats: [['', runs(S), `Sessions ${from(data)}`.trim()], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
       // What the range cost, of the sessions with a cost on record (those still open in a pane).
       ...(() => { const known = S.filter(s => s.cost != null), sum = known.reduce((a, s) => a + s.cost, 0);
         return [['', known.length ? usd({ cost: sum }) : '–', known.length ? known.length < S.length ? `Cost · ${known.length} known` : 'Cost' : 'Cost: no data']]; })(),
@@ -368,7 +369,7 @@ function scope(data, dirs, tools) {
   const keep = data.sessions.map((s, i) => ({ ...s, id: `hist:${s.id ?? i}` }))
     .map((s, i) => [s, i]).filter(([s]) => (!dirs.length || dirs.includes(s.account_dir)) && (!tools.length || tools.includes(s.tool)));
   const at = new Map(keep.map(([, i], j) => [i, j])), sessions = keep.map(([s]) => ({ ...s, parent: at.get(s.parent) ?? -1 }));
-  return { sessions, links: data.links.filter(l => l.every(i => at.has(i))).map(l => l.map(i => at.get(i))) };
+  return { ...data, sessions, links: data.links.filter(l => l.every(i => at.has(i))).map(l => l.map(i => at.get(i))) };
 }
 
 // Group the sessions by repository, worktree (repository and branch) or tool: the nine with

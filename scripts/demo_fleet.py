@@ -902,7 +902,7 @@ TOPICS = {"shop-web": ("Refund button", "Checkout copy", "Cart badge", "Order pa
           "docs": ("Release notes", "API reference")}
 
 
-def history_sessions(days: float) -> tuple[float, list[dict]]:
+def history_sessions(days: float) -> tuple[None, list[dict]]:
     """openbus.history_graph.sessions() over the fleet: a third of the sessions typed into, the
     rest an agent's, each joined to the biggest typed one on its topic's branch."""
     rng, out = random.Random(11), []
@@ -925,8 +925,7 @@ def history_sessions(days: float) -> tuple[float, list[dict]]:
             typed.setdefault(min(n["keys"]), n["id"])
     for n in out:
         n["parent"] = None if n["steered"] else typed.get(min(n["keys"]))
-    since = NOW - days * 86400
-    return since, [n for n in out if n["last"] >= since]
+    return None, [n for n in out if n["last"] >= NOW - days * 86400]
 
 
 def seed_history(history: History) -> History:
