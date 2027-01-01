@@ -579,9 +579,11 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     # pane re-parses — and that parse fails.
     now[0] = 1050.0
     frame[0] = "? Do you want to proceed?  1. Yes  2. No  3. Later"
-    version = w.state_version()
+    w.states, version = [dict(first)], w.state_version()
     state = _tick(w, pane)
-    assert w.state_version() == version + 1, "a held poll is told before the deck publishes"
+    # Before the deck publishes: a held poll is told, and a retry can't revive the old card.
+    assert (told := w.state_version()) > version
+    assert w.states[0]["question"]["outdated"] is True
     kept = {**good["question"], "outdated": True}  # shown, but no reading of this screen
     assert state["question"] == kept, "the answer affordance must survive"
     assert state["waiting_on"] == "user" and state["activity"] == "waiting"
@@ -597,7 +599,7 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     for _ in range(W.PARSE_RETRIES):
         assert state["question"] == kept
         state = _tick(w, pane)
-    assert w.state_version() == version + 1, "and only once"
+    assert w.state_version() == told, "and only once"
     assert state["question"] is None and state["waiting_on"] is None
     assert state["activity"] == "unknown" and state["headline"] == good["headline"]
     assert state["state_since"] == 1100.0

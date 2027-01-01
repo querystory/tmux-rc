@@ -2496,6 +2496,13 @@ class Watcher:
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
             # never the last card's, which the user may have answered since.
+            # Its question is shown, not answerable until a card that read it takes its place:
+            # marked on the one published too, as a retry that succeeds before then must not
+            # vouch for its buttons, and open pages are told now, as of input.
+            for card in (previous, *(s for s in self.states if s.get("pane_id") == pane.id)):
+                if isinstance(q := card.get("question"), dict) and not q.get("outdated"):
+                    card["question"] = {**q, "outdated": True}
+                    self.nudge()
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
@@ -2504,13 +2511,6 @@ class Watcher:
                 and replacement_tool != previous_tool
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
-            # Shown, not answerable until read again. On the card itself: a retry that
-            # succeeds must not vouch for the buttons of a card it has yet to replace. Open
-            # pages are told at once, as of input: this card waits for the slowest pane.
-            if isinstance(state.get("question"), dict):
-                if not state["question"].get("outdated"):
-                    self.nudge()
-                state["question"] = {**state["question"], "outdated": True}
             state.pop("offers", None)
             if offers:
                 state["offers"] = offers
