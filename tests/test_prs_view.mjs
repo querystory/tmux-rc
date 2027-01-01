@@ -250,6 +250,61 @@ test("a question's pull request opens where it is asked, and reads a file's chan
   } finally { await demo.close(); }
 });
 
+for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "#side-list"], ["the phone's list", "PHONE", "#filter=attention", "#pane-list"]])
+  test(`in ${name}, an opened pull request scrolls inside its card and keeps its place through a repaint`, { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+    const demo = await shared();
+    try {
+      const state = await (await fetch(`${demo.base}/api/state`)).json(), asks = state.panes.find((p) => p.pane_id === "%48"), since = asks.state_since;
+      asks.state_since = 1; // the list's last ask, for now
+      const page = await demo.open(browser[viewport], "light", hash, undefined, async (p) => {
+        await p.addInitScript(() => localStorage.setItem("tmuxrc-sidebar", "250"));
+        await edit(p, "**/api/prs?**", (data) => { data.prs.find((pr) => pr.number === 413).held = { kind: "held", reason: "Wait for the finance team to agree the wording. ".repeat(12) }; });
+        await p.route("**/api/state*", async (route) => {
+          await new Promise((done) => setTimeout(done, 60));
+          state.version++;
+          await route.fulfill({ json: state }).catch(() => {}); // the page closed meanwhile
+        });
+      });
+      const card = page.locator(`${list} > *`, { has: page.locator(".sb-prs .pr-entry") }), entry = card.locator(".pr-entry").first(), body = entry.locator(".pr-body");
+      await entry.waitFor();
+      await page.waitForTimeout(500); // it takes no tap at first (live-lists.js)
+      await entry.locator("[data-pr-open]").focus();
+      await page.keyboard.press("Enter");
+      await body.waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.ariaExpanded), "true"); // the same key shuts it again
+      assert.match(await entry.locator("[data-pr-open]").getAttribute("aria-label"), /^Close Partial refunds/);
+      assert.match(await entry.locator(".pr-do").evaluate((el) => getComputedStyle(el, "::before").content), /Close/);
+      assert.ok(await entry.evaluate((el) => { // however long its line, nothing spills on what follows, and Close shows
+        const box = el.getBoundingClientRect(), close = el.querySelector(".pr-do").getBoundingClientRect(), line = el.querySelector(".pr-row").getBoundingClientRect();
+        return box.height <= 320 && el.querySelector(".pr-body").getBoundingClientRect().bottom <= box.bottom && close.bottom <= line.bottom
+          && el.querySelector(".pr-name").getBoundingClientRect().bottom <= el.querySelector(".pr-meta").getBoundingClientRect().top;
+      }));
+      assert.ok(await body.evaluate((el) => el.clientHeight <= 160 && el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth));
+      assert.ok((await card.boundingBox()).height < browser[viewport].height * 0.7); // it was nearly all of it
+
+      const file = entry.locator(".pr-file summary").first(), at = () => page.evaluate(() => [document.activeElement.closest("details")?.dataset.k, Math.round(document.activeElement.closest(".pr-body")?.scrollTop)]);
+      await file.focus(); // the keyboard brings it into view
+      const was = await at();
+      assert.ok(was[0] && was[1] > 0, String(was));
+      await page.keyboard.press("Enter"); // its lines come, and the entry is drawn anew
+      await entry.locator(".pr-diff").waitFor();
+      assert.deepEqual(await at(), was);
+      const above = () => card.evaluate((el) => [...el.parentElement.children].indexOf(el)), before = await above();
+      asks.state_since = since; // and it moves above another ask
+      for (let i = 0; await above() === before && i < 100; i++) await page.waitForTimeout(100);
+      assert.notEqual(await above(), before);
+      assert.deepEqual(await at(), was);
+
+      await entry.locator("[data-pr-open]").focus();
+      await page.keyboard.press("Enter");
+      await body.waitFor({ state: "detached" });
+      await page.keyboard.press("Enter");
+      await entry.locator(".pr-row").evaluate((el) => el.scrollTo(0, el.scrollHeight)); // its reason read to the end
+      await entry.locator(".pr-do").click();
+      await body.waitFor({ state: "detached" });
+    } finally { await demo.close(); }
+  });
+
 test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {

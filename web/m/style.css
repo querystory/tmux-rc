@@ -1830,6 +1830,19 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sb-prs .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
 .sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
 .sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+/* Opened, it stays a part of its card: a tinted line that says Close over its detail, both in 320px and the next ask in reach.
+   The detail gives way first, to 90px; then a line with a long reason scrolls too, Close still on it. */
+.sb-prs > .pr-entry:has(> .pr-body) { display: flex; flex-direction: column; max-height: 320px; }
+.sb-prs :is(.pr-body, .pr-row:has([aria-expanded="true"])) { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.sb-prs .pr-row:has([aria-expanded="true"]) { grid-auto-rows: max-content; margin: -2px -12px 0; padding: 7px 12px; border-bottom: 1px solid var(--line); border-radius: 11px 11px 0 0; background: var(--raised); }
+.sb-prs [aria-expanded="true"] { outline-offset: -3px; }
+.sb-prs .pr-row:has([aria-expanded="true"]) .pr-name { grid-column: 1 / -1; }
+.sb-prs .pr-row:has([aria-expanded="true"]) .pr-s { background: var(--surface); }
+.sb-prs .pr-row:has([aria-expanded="true"]) :is(.pr-thumb, .pr-do) { grid-row: 2 / 4; }
+.sb-prs .pr-row:has([aria-expanded="true"]) .pr-do { position: sticky; top: 0; align-self: start; display: flex; align-items: center; min-height: 24px; color: var(--muted); font-size: 12.5px; font-weight: 600; pointer-events: auto; cursor: pointer; }
+.sb-prs .pr-row:has([aria-expanded="true"]) .pr-do::before { content: "Close"; margin-right: 8px; }
+.sb-prs .pr-body { flex: 0 999 auto; min-height: 90px; max-height: min(160px, 30vh); margin-right: -12px; padding: 8px 12px 12px 0; }
+.sb-prs .pr-diff { max-height: none; } /* one scroll, not one in another */
 .sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
 #ask-link .pr-s { background: var(--surface); } /* amber on amber has no edge */
 .prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
