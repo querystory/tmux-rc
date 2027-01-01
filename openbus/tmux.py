@@ -833,21 +833,19 @@ def find_pane(target: str | None) -> Pane | None:
     # window label, no target at all) names a PANE or a WINDOW, which a group shares, so it
     # resolves through the deck's attached-member preference. Otherwise `TMUXRC_TARGET=%3`
     # or a label would stamp its single card with a session nobody is attached to.
-    addresses = {f"{p.session}:{p.window_index}" for p in panes}
-    addresses |= {f"{p.session}:{p.window_index}.{p.pane_index}" for p in panes}
-    if target not in addresses:
-        panes = dedupe_grouped(panes)
+    for p in panes:
+        addr = f"{p.session}:{p.window_index}"
+        if target in (addr, f"{addr}.{p.pane_index}"):
+            return p
+
+    panes = dedupe_grouped(panes)
     if target is None:
         return panes[0]
     for p in panes:
-        addr = f"{p.session}:{p.window_index}"
-        if target in (
-            p.id,
-            addr,
-            f"{addr}.{p.pane_index}",
-            p.label,
-            f"{p.label}.{p.pane_index}",
-        ):
+        if target == p.id:
+            return p
+    for p in panes:
+        if target in (p.label, f"{p.label}.{p.pane_index}"):
             return p
     return None
 
