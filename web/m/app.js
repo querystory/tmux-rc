@@ -2247,7 +2247,7 @@ function isAnswered(pane) {
 }
 // A one-key answer goes only to the question as it was read (/send checks `fp`), so once the pane
 // has moved past that reading its answers wait for the next one: the daemon says so of input
-// since (`outdated`), and a refused answer says so of anything else.
+// since or a failed reread (`outdated`), and a refused answer says so of anything else.
 const OUTDATED = "This question is out of date. Check the pane.";
 function readingOf(pane) {
   return JSON.stringify([pane?.birth, pane?.parsed_at, pane?.question?.fp]);
@@ -2271,7 +2271,7 @@ function badgeOf(pane) {
 }
 // Holds pane `id`'s card under `pending` at once, "Sending…" and not Needs you. The returned
 // settle(sent) ends the send: delivered, "Sent, waiting for the agent" until the pane's next
-// state or ANSWER_PENDING_MS (see there); not sent, the options are live again (the notice says why).
+// state or ANSWER_PENDING_MS (see there); not sent, the options are live again (the notice says why), but for a refused reading's (outdated).
 function hold(id, pending) {
   const frame = () => panes.find((p) => p.pane_id === id)?.frame;
   pending.note = "Sending…"; pendingAnswers.set(id, pending); render();

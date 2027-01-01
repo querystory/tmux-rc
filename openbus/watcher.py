@@ -875,6 +875,10 @@ class Watcher:
             self._input_generation[pane_id] = generation
             if answered:
                 self._answered[pane_id] = generation, *answered
+        # The first input since a question was read outdates it: every open page is told now.
+        if any(s.get("pane_id") == pane_id and s.get("question")
+               and s.get("input_generation") == generation - 1 for s in self.states):
+            self.nudge()
 
     def consume_answer(self, pane_id: str, screen: str, frame: str) -> None:
         """An answer claimed on this capture is about to be sent: invalidate every token,

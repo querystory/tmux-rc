@@ -210,6 +210,8 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await entry.waitFor();
     assert.equal(await entry.count(), 1);
     assert.equal(await entry.locator(".pr-wait").textContent(), "as of 4m"); // how old its state is, beside how old the question is
+    for (const [ago, says] of [[10800, "as of 3h"], [0, "age unknown"], [60, "as of 4m"]]) // and no newer than its clone's last fetch, if that fails now
+      assert.equal(await entry.evaluate((el, ago) => { el._pr.stale = ago && Date.now() / 1000 - ago; el._paint(); return el.querySelector(".pr-wait").textContent; }, ago), says);
     assert.match(await page.locator("#activity").textContent(), /^Needs you · \d+m$/);
     assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);

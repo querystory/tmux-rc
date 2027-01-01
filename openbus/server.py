@@ -1179,8 +1179,10 @@ async def get_state(v: int | None = None, bg: int | None = None):
         if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
-            # Input since the parse: claim_question would refuse, so the app greys the answers.
-            outdated = w.pane_input_generation(s["pane_id"]) != s.get("input_generation", 0)
+            # Input since the parse, or a failed reread: claim_question would refuse, so the
+            # app greys the answers.
+            outdated = (not w.pane_parse_valid(s["pane_id"])
+                        or w.pane_input_generation(s["pane_id"]) != s.get("input_generation", 0))
             s["question"] = {**s["question"], "fp": fp, "outdated": outdated}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]

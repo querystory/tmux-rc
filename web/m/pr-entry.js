@@ -124,7 +124,8 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     node.classList.add("pr-entry");
     html(node, draw(p, open.has(node._fold), own));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
-    text(node.querySelector(".pr-wait"), own.asked ? p.read_at ? `as of ${since({ state_since: p.read_at })}` : "" : p.since ? span(Date.now() / 1000 - p.since) : "");
+    const asOf = Math.min(p.read_at || 0, p.stale ?? Infinity); // the older of the export and a clone that can't be fetched
+    text(node.querySelector(".pr-wait"), own.asked ? asOf ? `as of ${since({ state_since: asOf })}` : "age unknown" : p.since ? span(Date.now() / 1000 - p.since) : "");
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);

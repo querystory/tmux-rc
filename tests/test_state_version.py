@@ -67,6 +67,26 @@ def test_what_bumps_the_version(before, after, bumps):
         assert w.state_version() == version
 
 
+def test_the_first_input_past_a_question_ends_a_held_poll():
+    """It outdates the question's answers on every open page (server.state), which must grey
+    them now; typing on tells them nothing new, nor does input to a pane that asks nothing."""
+    w = Watcher(target=None)
+    w.states = _states({**A, "question": {"prompt": "Proceed?"},
+                        "input_generation": w.pane_input_generation("%1")}, B)
+
+    async def held(pane_id, seconds):
+        since = w.state_version()
+        poll = asyncio.create_task(w.wait_for_state_change(since, seconds))
+        await asyncio.sleep(0)
+        await asyncio.to_thread(w.invalidate_input_actions, pane_id)
+        return await asyncio.wait_for(poll, 5) - since
+
+    async def run():
+        w._evloop = asyncio.get_running_loop()
+        return [await held("%2", 0.05), await held("%1", 60), await held("%1", 0.05)]
+    assert asyncio.run(run()) == [0, 1, 0]
+
+
 def test_fast_active_check_ignores_none_focus(monkeypatch):
     # A transient tmux error makes active_pane_id() return None. The fast check must NOT
     # treat that as "no pane focused" and clear tmux_active on every card (which would
