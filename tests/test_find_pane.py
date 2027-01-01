@@ -20,16 +20,19 @@ def _panes(monkeypatch, panes):
 
 
 def test_canonical_address_matches_named_window(monkeypatch):
-    """The regression: a named window makes label != session:index, so "work:0" only
-    resolves if the numeric address is matched separately."""
-    _panes(monkeypatch, [NAMED])
+    """A window named like another window's address cannot take it over."""
+    earlier = Pane("work", "1", "work:0", "0", "%1", "bash", "t")
+    _panes(monkeypatch, [earlier, NAMED])
+    assert earlier.label == "work:0"
     assert NAMED.label == "Resolve PR 38"  # label is NOT session:window
     assert find_pane("work:0") is NAMED
     assert find_pane("work:0.0") is NAMED
 
 
 def test_pane_id_and_label_still_match(monkeypatch):
-    _panes(monkeypatch, [NAMED])
+    earlier = Pane("work", "1", "%0", "0", "%1", "bash", "t")
+    _panes(monkeypatch, [earlier, NAMED])
+    assert earlier.label == "%0"
     assert find_pane("%0") is NAMED
     assert find_pane("Resolve PR 38") is NAMED
     assert find_pane("Resolve PR 38.0") is NAMED
