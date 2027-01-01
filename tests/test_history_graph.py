@@ -258,7 +258,8 @@ def test_a_day_reaches_back_to_your_thirtieth_latest_session_and_other_ranges_st
     back = (datetime.now(UTC).timestamp() - g["since"]) / 3600
     assert 3 * 29 + 1 <= back < 3 * 29 + 1.1  # the 30th: not its headless neighbour
     assert sum(s["steered"] for s in g["sessions"]) == 30
-    assert sum(s["steered"] for s in history_graph.graph(3)["sessions"]) == 24
+    three = history_graph.graph(3)
+    assert sum(s["steered"] for s in three["sessions"]) == 24 and "since" not in three
 
 
 def test_a_stale_index_is_reconciled_in_the_background_one_run_at_a_time(tmp_path, monkeypatch):
@@ -273,7 +274,8 @@ def test_a_stale_index_is_reconciled_in_the_background_one_run_at_a_time(tmp_pat
     monkeypatch.setattr(agent_history, "reconcile", slow)
     monkeypatch.setattr(history_graph.accounts, "codex_homes", list)
     entry(tmp_path, "claude", "s1x", typed=1, cwd="/srv/example-org/w")
-    assert len(history_graph.graph(7)["sessions"]) == 1  # answered while it still runs
+    g = history_graph.graph(7)  # answered while it still runs, and says so
+    assert len(g["sessions"]) == 1 and g["refreshing"]
     assert started.wait(5) and history_graph._RECONCILING.locked()
     history_graph._RECONCILED[0] = 0.0  # even due again, a second run waits for the first
     history_graph.graph(7)
@@ -283,3 +285,5 @@ def test_a_stale_index_is_reconciled_in_the_background_one_run_at_a_time(tmp_pat
             break
         time.sleep(0.05)
     assert not history_graph._RECONCILING.locked() and runs == [None]
+    history_graph._RECONCILED[0] = time.time()
+    assert "refreshing" not in history_graph.graph(7)

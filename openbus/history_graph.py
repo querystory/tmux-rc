@@ -200,10 +200,11 @@ def sessions(days: float) -> tuple[float, list[dict]]:
     runs (Codex's exec, Claude's -p) and their subagents fold into one circle per repository,
     branch, tool and account, else PR, else one for the rest: a loop of review passes is one
     job, as a CI chart folds one job's runs. Size is the transcripts' bytes, mostly tool
-    output: the nearest thing on disk to work. With them, the window's start: a day reaches
-    back to the LATEST-th session you typed into, so a quiet day still shows your recent work."""
+    output: the nearest thing on disk to work. With them, where a day starts when it reaches
+    back past a day to the LATEST-th session you typed into, so a quiet day still shows your
+    recent work; None for a window of exactly `days`."""
     _repo.cache_clear()
-    since = time.time() - days * 86400
+    since = start = time.time() - days * 86400
     entries = sorted(agent_history._entries(), key=lambda e: e["entry"])  # noqa: SLF001
     by_sid = {(e.get("harness"), e.get("session_id")): e for e in entries}
     when = agent_history._when  # noqa: SLF001
@@ -246,7 +247,7 @@ def sessions(days: float) -> tuple[float, list[dict]]:
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
         loop["last"] = max(loop["last"], n["last"])
         loop["keys"] |= n["keys"]
-    return since, out
+    return (since if since < start else None), out
 
 
 def _edges(nodes: list[dict]) -> collections.Counter:
@@ -310,9 +311,10 @@ def _reconcile() -> None:
 
 def graph(days: float, costs: dict | None = None) -> dict:
     """Each session's repository, size and who started it, the links between them, and where
-    the window starts. At most every ten minutes the index is brought up to date in the
-    background, which takes up to a minute: this answers from it as it is, and the next
-    request sees the update. A session with no cost on record sends none, never $0."""
+    where a widened window starts. At most every ten minutes the index is brought up to date
+    in the background, which takes up to a minute: this answers from it as it is, marked
+    `refreshing` so the app asks again soon. A session with no cost on record sends none,
+    never $0."""
     if time.time() - _RECONCILED[0] > 600 and _RECONCILING.acquire(blocking=False):
         _RECONCILED[0] = time.time()
         threading.Thread(target=_reconcile, daemon=True).start()
@@ -327,4 +329,6 @@ def graph(days: float, costs: dict | None = None) -> dict:
                 "parent": index.get(n["parent"], -1),
                 "branch": next((k[2] for k in sorted(n["keys"]) if k[0] == "branch"), "")}
                 for n in nodes],
-            "links": [[index[a], index[b]] for a, b in _edges(nodes)], "since": since}
+            "links": [[index[a], index[b]] for a, b in _edges(nodes)]} | (
+                {"since": since} if since else {}) | (
+                {"refreshing": True} if _RECONCILING.locked() else {})
