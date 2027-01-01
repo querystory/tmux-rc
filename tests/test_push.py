@@ -44,6 +44,7 @@ class Watcher:
         self.stale = False
         self.parse_valid = True
         self.input_generations = {}
+        self.failed_reads = 0
 
     def is_stale(self):
         return self.stale
@@ -62,6 +63,12 @@ class Watcher:
 
     def pane_input_generation(self, pane_id):
         return self.input_generations.get(pane_id, 0)
+
+    answers_outdated = RealWatcher.answers_outdated
+
+    @property
+    def _failed_reads(self):
+        return dict.fromkeys(self.births, self.failed_reads)
 
     def request_reparse(self, pane_id):
         self.reparsed.append(pane_id)
@@ -696,13 +703,10 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     assert sent == []
     _screen[0] = box("sleep 10s")
     assert token("outdated") is False
-    watcher.parse_valid = False  # its reread failed, not published yet
-    assert token("outdated") is True
-    watcher.parse_valid = True  # a retry read the pane, its card not published yet
-    watcher.states[0]["question"]["outdated"] = True
+    watcher.failed_reads = 1  # since this card was read, whatever a retry has read by now
     assert token("outdated") is True
     assert tap(token()).status_code == 409
-    del watcher.states[0]["question"]["outdated"]
+    watcher.failed_reads = 0
     assert tap(token()).status_code == 200
     assert sent == ["1"]
     assert token("outdated") is True  # known before a tap: the app greys the answers

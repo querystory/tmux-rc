@@ -579,13 +579,8 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     # pane re-parses — and that parse fails.
     now[0] = 1050.0
     frame[0] = "? Do you want to proceed?  1. Yes  2. No  3. Later"
-    w.states, version = [{**first, "pane_id": pane.id}], w.state_version()
     state = _tick(w, pane)
-    # Before the deck publishes: a held poll is told, and a retry can't revive the old card.
-    assert (told := w.state_version()) > version
-    assert w.states[0]["question"]["outdated"] is True
-    kept = {**good["question"], "outdated": True}  # shown, but no reading of this screen
-    assert state["question"] == kept, "the answer affordance must survive"
+    assert state["question"] == good["question"], "the answer affordance must survive"
     assert state["waiting_on"] == "user" and state["activity"] == "waiting"
     assert state["headline"] == good["headline"] and state["tool"] == "claude"
     # Still live fields, re-stamped from tmux rather than frozen with the old card.
@@ -597,9 +592,8 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     now[0] = 1100.0
     frame[0] = "? Use the browser too?  1. Yes  2. No"
     for _ in range(W.PARSE_RETRIES):
-        assert state["question"] == kept
+        assert state["question"] == good["question"]
         state = _tick(w, pane)
-    assert w.state_version() == told, "and only once"
     assert state["question"] is None and state["waiting_on"] is None
     assert state["activity"] == "unknown" and state["headline"] == good["headline"]
     assert state["state_since"] == 1100.0
@@ -644,7 +638,7 @@ def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
     for text in ("Run it?  1. Yes  2. No", "Run it?  1. Yes  2. No  3. Later"):
         frame[0] = text
         state = _tick(w, pane)
-    assert state["activity"] == "waiting" and state["question"] == {**ask, "outdated": True}
+    assert state["activity"] == "waiting" and state["question"] == ask
     # Answered: its words gone through every retry, the question retires and the open
     # turn is running, not unknown.
     frame[0] = "• Running it now.\n› Ask Codex to do anything"
@@ -727,7 +721,29 @@ def test_failed_forced_reparse_still_retries(monkeypatch):
     assert calls["n"] == 2 and forced["parsed_at"] > first
     state = _tick(w, pane)
     assert calls["n"] == 3, "a failed forced reparse must leave the screen unread"
-    assert state["question"] == {"prompt": "Proceed?", "outdated": True}, "and the card stays"
+    assert state["question"] == {"prompt": "Proceed?"}, "and the card stays answerable"
+
+
+def test_a_failed_read_outdates_every_copy_of_the_card_until_a_good_one_replaces_it(monkeypatch):
+    """Its answers go grey now, by a held poll (nudge), not when the slowest pane lets the deck
+    publish; and no retry that reads the pane meanwhile makes the old card's live again."""
+    w, calls = _harness(monkeypatch, ["? Proceed?"])
+    good = {"pane_id": "%1", "activity": "waiting", "waiting_on": "user", "tool": "claude",
+            "events": [], "question": {"prompt": "Proceed?"}}
+    seq = _reads_then_fails(monkeypatch, calls, good)
+    pane = _Pane(current_command="node")
+    first = _tick(w, pane)
+    w.states = [dict(first)]
+    assert not w.answers_outdated(first)
+    version = w.state_version()
+    kept = [_tick(w, pane, forced=True) for _ in range(2)][-1]
+    assert kept["question"] == good["question"]
+    assert w.answers_outdated(kept) and w.answers_outdated(w.states[0])
+    assert w.state_version() == version + 1  # told once
+    seq.append(good)
+    read = _tick(w, pane, forced=True)
+    assert w.pane_parse_valid("%1") and not w.answers_outdated(read)
+    assert w.answers_outdated(w.states[0])
 
 
 def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):

@@ -1179,12 +1179,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
-            # Input since the parse, or a failed reread: claim_question would refuse, so the
-            # app greys the answers.
-            outdated = (s["question"].get("outdated", False)
-                        or not w.pane_parse_valid(s["pane_id"])  # failed, its card on its way
-                        or w.pane_input_generation(s["pane_id"]) != s.get("input_generation", 0))
-            s["question"] = {**s["question"], "fp": fp, "outdated": outdated}
+            s["question"] = {**s["question"], "fp": fp, "outdated": w.answers_outdated(s)}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all

@@ -427,6 +427,7 @@ class Watcher:
         self.tmux_running = True
         self._parse_valid: dict[str, bool] = {}
         self._input_generation: dict[str, int] = {}
+        self._failed_reads: dict[str, int] = {}  # pane_id -> how many so far (answers_outdated)
         # Each run counts from its own random base, so no answer token survives a restart:
         # a pane bumps once per input, a vanishing slice of 2**62. Not the clock, which a
         # rollback or a restored snapshot can repeat.
@@ -867,17 +868,29 @@ class Watcher:
                     s["state_since"] = since
             self._bump_state_if_changed(self.states)
 
+    def answers_outdated(self, card: dict) -> bool:
+        """Whether the pane has had input, or a read that failed, since the one `card` came
+        from: its question may be answered or replaced. Counts, held against the card's own,
+        so no copy of it nor a later good read can vouch for it."""
+        pane_id = card["pane_id"]
+        return (self._failed_reads.get(pane_id, 0) != card.get("failed_reads", 0)
+                or self.pane_input_generation(pane_id) != card.get("input_generation", 0))
+
+    def _shows_answers(self, pane_id: str) -> bool:
+        """Whether open pages hold answers that outdating the pane's card must grey (nudge)."""
+        return any(s.get("pane_id") == pane_id and s.get("question")
+                   and not self.answers_outdated(s) for s in self.states)
+
     def invalidate_input_actions(self, pane_id: str, answered: tuple = ()) -> None:
         """Invalidate actions before a pane-input transaction can take its send lock.
         `answered`: the (screen, frame) a claimed answer was read from (consume_answer)."""
+        shown = self._shows_answers(pane_id)
         with self._input_generation_lock:
             generation = self._input_generation.get(pane_id, self._generation_base) + 1
             self._input_generation[pane_id] = generation
             if answered:
                 self._answered[pane_id] = generation, *answered
-        # The first input since a question was read outdates it: every open page is told now.
-        if any(s.get("pane_id") == pane_id and s.get("question")
-               and s.get("input_generation") == generation - 1 for s in self.states):
+        if shown:
             self.nudge()
 
     def consume_answer(self, pane_id: str, screen: str, frame: str) -> None:
@@ -1785,6 +1798,7 @@ class Watcher:
             self._parsed_capture_at,
             self._parse_fails,
             self._parse_valid,
+            self._failed_reads,
             self._unchanged_since,
             self._state_since,
             self._state_key,
@@ -1941,7 +1955,8 @@ class Watcher:
                                          now)
         if state and card.get("version") == self._card_version:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
-            state.pop("input_generation", None)  # the last run's counter, not this one's
+            for count in ("input_generation", "failed_reads"):  # the last run's, not this one's
+                state.pop(count, None)
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
             self._checkpointed[pid] = None  # see _checkpoint
             if state.get("summary"):
@@ -2384,6 +2399,12 @@ class Watcher:
             title_tool = previous_title_tool
         state["agent_title_tool"] = title_tool if state["agent_title"] else None
         self._parse_valid[pane.id] = state.get("parse_ok", True)
+        if not self._parse_valid[pane.id]:
+            shown = self._shows_answers(pane.id)
+            self._failed_reads[pane.id] = self._failed_reads.get(pane.id, 0) + 1
+            if shown:
+                self.nudge()
+        state["failed_reads"] = self._failed_reads.get(pane.id, 0)  # a kept card has its own
         if state.get("parse_ok", True):
             self._accumulate_prs(pane.id, state.get("working_prs") or [], pane, text)
         # Remember the events this parse produced (bounded) for the next call's context,
@@ -2496,13 +2517,6 @@ class Watcher:
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
             # never the last card's, which the user may have answered since.
-            # Its question is shown, not answerable until a card that read it takes its place:
-            # marked on the one published too, as a retry that succeeds before then must not
-            # vouch for its buttons, and open pages are told now, as of input.
-            for card in (previous, *(s for s in self.states if s.get("pane_id") == pane.id)):
-                if isinstance(q := card.get("question"), dict) and not q.get("outdated"):
-                    card["question"] = {**q, "outdated": True}
-                    self.nudge()
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
