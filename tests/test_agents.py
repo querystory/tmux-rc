@@ -22,13 +22,13 @@ def test_every_agent_is_launchable_and_has_its_icon():
         assert PROCESS_TOOLS[agent["commands"][0]] == name
 
 
-def _prompts(command: str) -> list[str]:
-    """The card's and the bootstrap's prompts for a pane running `command`, then Live's."""
+def _prompts(command: str) -> list[tuple[str, str]]:
+    """The card's and the bootstrap's (prompt, payload) for a pane running `command`."""
     prompts = []
     pane = tmux.Pane("work", "0", "w", "0", "%0", command, "x", "/x")
 
-    def llm(prompt, _payload):
-        prompts.append(prompt)
+    def llm(prompt, payload):
+        prompts.append((prompt, payload))
         return {"tool": "claude", "activity": "idle", "summary": "s"}
     tool = classify.classify(pane, "…", llm)["tool"]
     assert tool == PROCESS_TOOLS.get(command, "claude")  # proven, whatever the model said
@@ -49,8 +49,10 @@ def test_an_added_agent_changes_only_its_own_panes_prompts(monkeypatch):
     monkeypatch.setitem(PROCESS_TOOLS, "quill-cli", "quill")
     backend = " The model shown on screen is its backend, not the host agent.\n"
     report = " Include quill among the allowed tool values and report tool=quill."
-    assert _prompts("quill-cli") == [  # the bootstrap's output has no "tool" to report
-        f"{classify.parser_prompt()}\nThis pane runs Quill.{report}{backend}",
-        f"{classify.bootstrap_prompt()}\nThis pane runs Quill.{backend}"]
+    (card, card_payload), (boot, _) = _prompts("quill-cli")
+    assert card == classify.parser_prompt()  # its hint rides the payload: one cached prompt
+    assert f"screen:\nThis pane runs Quill.{report}{backend.rstrip()}]\n\n" in card_payload
+    # the bootstrap's output has no "tool" to report
+    assert boot == f"{classify.bootstrap_prompt()}\nThis pane runs Quill.{backend}"
     assert [_prompts(c) for c in others] == before
     assert "AI coding agents too, read as agent panes: quill.\n" in live._system_prompt(None)

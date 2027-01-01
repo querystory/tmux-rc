@@ -663,7 +663,8 @@ def _ground_visible_fields(
         evidence = f"{evidence}\n\n{identity_chrome}"
     # With no status chrome, an identity re-read has nothing to read a title from.
     retry = llm_fn(
-        prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
+        prompt, f"{_parser_context(pane, None, host_tool, visible)}"
+        f"{_pane_hints(host_tool, text, visible)}\n\n{evidence}"
         f"{_auto_mode_trailer(visible) if bad_action else ''}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
@@ -1353,6 +1354,23 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
         result["recent_sessions"] = titles
 
 
+def _pane_hints(process_tool: str | None, text: str, visible: str) -> str:
+    """The notes only some panes get, sent as a labelled block ahead of the screen rather
+    than appended to the system prompt, so that prompt stays byte-identical across panes
+    for prefix caching, and no note reads as text on the screen."""
+    parts = [agents.hint(process_tool, report=True)]
+    if re.search(
+        r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
+    ):
+        parts.append(_BACKGROUND_TERMINALS_HINT)
+    if "1. Submit answers" in visible:
+        parts.append(_REVIEW_ANSWERS_HINT)
+    if process_tool == "codex":
+        parts.append(_CODEX_REVIEW_HINT)
+    notes = "\n\n".join(p.strip() for p in parts if p.strip())
+    return f"\n\n[notes on reading this pane, not on its screen:\n{notes}]" if notes else ""
+
+
 # PLR0913 is suppressed below: each argument is one separate thing the watcher knows of the pane.
 def classify(  # noqa: PLR0913
     pane: Pane,
@@ -1383,20 +1401,13 @@ def classify(  # noqa: PLR0913
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
+    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}"
+               f"{_pane_hints(process_tool, text, visible) if llm_fn else ''}\n\n{payload}"
                f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
     if llm_fn:
-        prompt = parser_prompt() + agents.hint(process_tool, report=True)
-        if re.search(
-            r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
-        ):
-            prompt += _BACKGROUND_TERMINALS_HINT
-        if "1. Submit answers" in visible:
-            prompt += _REVIEW_ANSWERS_HINT
-        if process_tool == "codex":
-            prompt += _CODEX_REVIEW_HINT
+        prompt = parser_prompt()
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.

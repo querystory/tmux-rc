@@ -926,20 +926,24 @@ def test_copyable_duplicating_a_link_is_dropped():
 def test_background_terminal_hint_is_scoped_to_current_section():
     from openbus.classify import parser_prompt
 
-    prompts = []
+    calls = []
 
-    def capture_prompt(system, _text):
-        prompts.append(system)
+    def capture_prompt(system, payload):
+        calls.append((system, payload))
         return {"tool": "codex", "activity": "idle"}
 
     classify(_pane("node"), "Background terminals:\n exec session 1: tail -f log", capture_prompt)
-    assert "AGENT COUNTS:" in prompts[-1]
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" in calls[-1][1]
     classify(_pane("node"), "  1 background terminal running · /ps to view", capture_prompt)
-    assert "AGENT COUNTS:" in prompts[-1]
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" in calls[-1][1]
     classify(_pane("node"), "Background agents:\n review: running", capture_prompt)
-    assert prompts[-1] == parser_prompt()
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" not in calls[-1][1]
     classify(_pane("node"), "Ready", capture_prompt, prior=["Background terminals:\n old command"])
-    assert prompts[-1] == parser_prompt()
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" not in calls[-1][1]
 
 
 def test_codex_title_requires_current_ui_evidence():
@@ -995,9 +999,11 @@ def test_session_without_status_chrome_skips_retry():
 
 def test_failed_identity_retry_preserves_valid_current_state():
     for retry in (None, {}, {"session": "Still another title"}):
-        read, _ = _reads({"tool": "codex", "session": "Other title", "activity": "idle",
-                          "headline": "Review complete", "model": "gpt-6-sol"}, retry)
+        read, calls = _reads({"tool": "codex", "session": "Other title", "activity": "idle",
+                              "headline": "Review complete", "model": "gpt-6-sol"}, retry)
         result = classify(_pane("codex"), "› input\nReview 4955 · gpt-6-sol · ~/src/app", read)
+        # Both reads carry the pane's notes ahead of the screen.
+        assert [c.index("Reviewing approval") < c.index("Review 4955") for c in calls] == [True] * 2
         assert "session" not in result
         assert result.get("parse_ok") is not False
         assert result["activity"] == "idle"
@@ -2140,23 +2146,32 @@ def test_antigravity_process_wins_over_backend_model(command):
 
 
 def test_freehand_process_wins_over_backend_model_and_scopes_hint():
+    from openbus.classify import parser_prompt
+
     seen = {}
 
     def llm(system, text):
         seen["prompt"] = system
+        seen["payload"] = text
         return {"tool": "codex", "activity": "idle", "model": "gpt-5.4"}
 
     screen = ("  Freehand  v0.4.0\n  Give the model a freehand!\n\n"
               "────────────\n› \n────────────\ngpt-5.4 · high · ? for shortcuts\n")
     result = classify(_pane("freehand"), screen, llm)
     assert result["tool"] == "freehand"
-    assert "report tool=freehand" in seen["prompt"]
+    assert seen["prompt"] == parser_prompt()
+    assert "report tool=freehand" in seen["payload"]
     # Other agents' prompts stay untouched.
     other = {}
-    classify(_pane("claude"), "❯ ", lambda s, _t: other.setdefault("prompt", s) and {
-        "tool": "claude", "activity": "idle",
-    })
-    assert "report tool=freehand" not in other["prompt"]
+
+    def other_llm(system, text):
+        other["prompt"] = system
+        other["payload"] = text
+        return {"tool": "claude", "activity": "idle"}
+
+    classify(_pane("claude"), "❯ ", other_llm)
+    assert other["prompt"] == parser_prompt()
+    assert "report tool=freehand" not in other["payload"]
 
 
 def test_an_offer_the_screen_cut_is_the_replys_whole_command():
