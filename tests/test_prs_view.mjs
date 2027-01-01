@@ -254,13 +254,14 @@ for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "
   test(`in ${name}, an opened pull request scrolls inside its card and keeps its place through a repaint`, { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
     const demo = await shared();
     try {
-      let last = true, version = 1e6; // whether its pane is the list's last ask
+      const state = await (await fetch(`${demo.base}/api/state`)).json(), asks = state.panes.find((p) => p.pane_id === "%48"), since = asks.state_since;
+      asks.state_since = 1; // the list's last ask, for now
       const page = await demo.open(browser[viewport], "light", hash, undefined, async (p) => {
         await p.addInitScript(() => localStorage.setItem("tmuxrc-sidebar", "250"));
-        await edit(p, "**/api/state*", async (data) => {
+        await p.route("**/api/state*", async (route) => {
           await new Promise((done) => setTimeout(done, 60));
-          data.version = version++;
-          if (last) data.panes.find((pane) => pane.pane_id === "%48").state_since = 1;
+          state.version++;
+          await route.fulfill({ json: state }).catch(() => {}); // the page closed meanwhile
         });
       });
       const card = page.locator(`${list} > *`, { has: page.locator(".sb-prs .pr-entry") }), entry = card.locator(".pr-entry").first(), body = entry.locator(".pr-body");
@@ -282,7 +283,7 @@ for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "
       await entry.locator(".pr-diff").waitFor();
       assert.deepEqual(await at(), was);
       const above = () => card.evaluate((el) => [...el.parentElement.children].indexOf(el)), before = await above();
-      last = false; // and it moves above another ask
+      asks.state_since = since; // and it moves above another ask
       for (let i = 0; await above() === before && i < 100; i++) await page.waitForTimeout(100);
       assert.notEqual(await above(), before);
       assert.deepEqual(await at(), was);
