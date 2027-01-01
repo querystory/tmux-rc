@@ -1127,13 +1127,17 @@ def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa
 
 
 @app.get("/api/history-graph")
-def get_history_graph(days: float = 7):
+def get_history_graph(response: Response, days: float = 7):
     """The Fleet graph's History mode: your agent sessions of the last `days`, read from the
     agent-history index and local git, with no network or model call (docs/design/fleet-graph.md).
-    A session still open in a pane carries the cost its status line gives."""
+    A session still open in a pane carries the cost its status line gives. One read while the
+    index reconciles says so in a header, so the body of an unchanged range stays the same."""
     watcher = getattr(app.state, "watcher", None)
-    return history_graph.graph(min(max(days, 0.01), 3650),
-                               history_graph.pane_costs(list(watcher.states) if watcher else []))
+    found = history_graph.graph(min(max(days, 0.01), 3650),
+                                history_graph.pane_costs(list(watcher.states) if watcher else []))
+    if found.pop("refreshing", False):
+        response.headers["X-Refreshing"] = "1"
+    return found
 
 
 def _adc_launcher(command: str) -> bool:

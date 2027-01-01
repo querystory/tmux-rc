@@ -21,10 +21,10 @@ test("a busy repository shrinks every circle to fit, and no two circles overlap"
 test("an empty range lays out a finite picture, and a folded loop counts each of its runs", async () => {
   const L = layout({ areas: [], sessions: [], links: [] }, 358, 1000);
   assert.ok(Number.isFinite(L.H) && L.H > 0);
-  const { summary } = await import("../web/m/history-graph.js");
+  const { summary, clock } = await import("../web/m/history-graph.js");
   assert.equal(summary({ areas, sessions: [], links: [] }, "1d"), "No agent sessions in the last 1 day");
   const since = new Date(2026, 11, 1, 14, 5).getTime() / 1e3; // a day reaching back further says from when
-  assert.match(summary({ areas, sessions: [], links: [], since }, "1d"), /^No agent sessions since \S+ (14:05|0?2:05\sPM)$/);
+  assert.equal(summary({ areas, sessions: [], links: [], since }, "1d"), `No agent sessions since ${clock(since * 1e3)}`);
   const loop = { ...sessions[1], runs: 20 };
   assert.match(summary({ areas, sessions: [sessions[0], loop], links: [] }, "7d"), /^21 sessions in the last 7 days · you typed into 1$/);
 });
@@ -88,15 +88,20 @@ test("a repository named Other shares Other's one bucket, drawn last", async () 
   assert.ok(Number.isFinite(layout(unnamed, 358, 1e4).H));
 });
 
-test("a malformed refresh keeps the last good chart and offers Try again", async () => {
+test("a malformed or unchanged refresh keeps the last good chart, a malformed one offers Try again", async () => {
   const { load, retry, retryButton } = await import("../web/m/history-graph.js");
   const good = { sessions: [{ ...sessions[0], repo: "widgets", parent: -1 }], links: [] };
   let body = JSON.stringify(good);
-  globalThis.fetch = async () => ({ ok: true, text: async () => body });
+  let headers = new Headers({ "X-Refreshing": "1" });
+  globalThis.fetch = async () => ({ ok: true, headers, text: async () => body });
   const landed = () => new Promise((resolve) => load("3d", resolve));
   await landed();
   const kept = load("3d", () => {});
   assert.equal(kept.sessions.length, 1);
+  headers = new Headers(); // the index finished reconciling: the same body keeps its chart
+  retry("3d");
+  await landed();
+  assert.equal(load("3d", () => {}), kept);
   for (const bad of [{ repo: 12 }, { repo: undefined }, { branch: 7 }, { account_dir: 3 }, { size: -1 }, { tool: {} }]) {
     body = JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...bad }] });
     retry("3d");
