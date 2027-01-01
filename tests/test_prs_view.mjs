@@ -298,6 +298,10 @@ for (const [name, viewport, hash, list] of [["the narrow sidebar", "WIDE", "", "
       await entry.locator("[data-pr-open]").focus();
       await page.keyboard.press("Enter");
       await body.waitFor({ state: "detached" });
+      await page.keyboard.press("Enter");
+      await entry.locator(".pr-row").evaluate((el) => el.scrollTo(0, el.scrollHeight)); // its reason read to the end
+      await entry.locator(".pr-do").click();
+      await body.waitFor({ state: "detached" });
     } finally { await demo.close(); }
   });
 

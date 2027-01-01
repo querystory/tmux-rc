@@ -142,7 +142,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
   }
   document.addEventListener("click", (e) => {
-    const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
+    const node = e.target.closest("[data-pr-open], .pr-do")?.closest(".pr-entry");
     if (node) { open.delete(node._fold) || open.add(node._fold); node._paint(); }
   });
   document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
